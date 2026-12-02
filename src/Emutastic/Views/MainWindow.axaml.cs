@@ -889,6 +889,9 @@ public partial class MainWindow : Window
         };
         _artworkFetch = new ArtworkFetchService(_db, new ArtworkService(), _vm);
         WireImportEvents();
+        // Cores installed before Emutastic fetched their system data (Dolphin's dolphin-emu/Sys:
+        // per-game settings, code handler, shaders) get it now, in the background.
+        _ = System.Threading.Tasks.Task.Run(() => CoreDownloadService.EnsureSystemDataAsync(AppPaths.GetCoresFolder()));
         // Cloud sync: show a transient banner while a background full-sync runs (startup
         // and after sign-in). The sync itself is kicked off by App (after the startup
         // grace + token validation) and by PreferencesWindow on login; here we only
