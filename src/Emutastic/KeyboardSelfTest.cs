@@ -184,6 +184,21 @@ namespace Emutastic
                 + (xboxWrong.Count > 0 ? $" — wrong: {string.Join(", ", xboxWrong)}" : "")
                 + (xboxUnlisted.Count > 0 ? $" — rows not in the table: {string.Join(", ", xboxUnlisted)}" : "")
                 + (xboxMissing.Count > 0 ? $" — controls with no row: {string.Join(", ", xboxMissing)}" : ""));
+
+            // GameCube (dolphin_libretro, DolphinLibretro/Input.cpp): Z is read from RetroPad R, the
+            // L/R triggers from L2/R2. RetroPad L is the Triforce Test switch, so a Z sent there
+            // never reaches a GameCube game.
+            var gcTable = new (string Name, uint Id)[]
+            {
+                ("A", LibretroInput.JOYPAD_A), ("B", LibretroInput.JOYPAD_B), ("X", LibretroInput.JOYPAD_X), ("Y", LibretroInput.JOYPAD_Y),
+                ("L", LibretroInput.JOYPAD_L2), ("R", LibretroInput.JOYPAD_R2), ("Z", LibretroInput.JOYPAD_R),
+                ("Start", LibretroInput.JOYPAD_START),
+            };
+            var gcWrong = gcTable.Where(x => LibretroInput.GetButtonId(x.Name, "GameCube") != x.Id)
+                .Select(x => $"{x.Name}→{LibretroInput.GetButtonId(x.Name, "GameCube")} (want {x.Id})").ToList();
+            Check(gcWrong.Count == 0,
+                "GameCube: buttons reach the RetroPad ids dolphin_libretro reads (Z = R, not the Triforce Test switch on L)"
+                + (gcWrong.Count > 0 ? $" — wrong: {string.Join(", ", gcWrong)}" : ""));
         }
 
         // ── 2. SDL codes ──────────────────────────────────────────────────────────────
