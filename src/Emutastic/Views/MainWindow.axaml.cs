@@ -894,6 +894,11 @@ public partial class MainWindow : Window
         };
         _artworkFetch = new ArtworkFetchService(_db, new ArtworkService(), _vm);
         WireImportEvents();
+        // Triforce discs imported before they were told apart from GameCube games carry a home
+        // game's name and art; one background pass fixes them (marker-guarded).
+        var repairDb = _db;
+        _ = System.Threading.Tasks.Task.Run(() => Services.Triforce.TriforceLibraryRepair.RunOnceAsync(
+            repairDb, new ArtworkService(), g => Dispatcher.UIThread.Post(() => _vm?.RefreshGame(g))));
         // Cores installed before Emutastic fetched their system data (Dolphin's dolphin-emu/Sys:
         // per-game settings, code handler, shaders) get it now, in the background.
         _ = System.Threading.Tasks.Task.Run(() => CoreDownloadService.EnsureSystemDataAsync(AppPaths.GetCoresFolder()));

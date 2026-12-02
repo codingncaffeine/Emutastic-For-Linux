@@ -183,6 +183,21 @@ namespace Emutastic.Services.ConsoleHandlers
             return values;
         }
 
+        // Two Triforce boards (TriforceKind.SingleCoreEngine) run a GameCube game's engine that
+        // Dolphin plays single-core (its GameSettings for that game: CPUThread = False, which
+        // replaced SyncGPU in 2021 over dual-core GPU desyncs) with CPU reads of the frame buffer.
+        // Under their boot.id IDs they do not inherit that INI, and the curated defaults above
+        // turn both the other way: the result was missed frames and missing picture. Applied
+        // after saved options, for these discs only.
+        public override void ApplyPerGameCoreOptions(string romPath, Dictionary<string, string> coreOptions)
+        {
+            var tri = Triforce.TriforceDisc.Detect(romPath);
+            if (tri?.Kind != Triforce.TriforceKind.SingleCoreEngine) return;
+            coreOptions["dolphin_main_cpu_thread"] = "disabled";
+            coreOptions["dolphin_efb_access_enable"] = "enabled";
+            Trace.WriteLine($"[GameCubeHandler] Triforce board {tri.Code}: single-core + CPU frame-buffer reads");
+        }
+
         // Use the core's parent directory as the system directory so that
         // dolphin-emu/Sys/ can be placed alongside dolphin_libretro.so.
         public override string ResolveSystemDirectory(string defaultDir, string coreDllDir)
@@ -226,6 +241,31 @@ namespace Emutastic.Services.ConsoleHandlers
                 {
                     Trace.WriteLine($"[GameCubeHandler] GC IPL sync ({region}) failed: {ex.Message}");
                 }
+            }
+
+            // Triforce SegaBoot (System Files → Nintendo → Triforce): the core looks for it in
+            // <core>/dolphin-emu/Sys/Triforce/, then in User/Triforce/ of the save tree.
+            try
+            {
+                string src = Path.Combine(systemDir, "Triforce", "segaboot.gcm");
+                if (File.Exists(src))
+                {
+                    string destDir = Path.Combine(saveDir, "User", "Triforce");
+                    string dest = Path.Combine(destDir, "segaboot.gcm");
+                    var srcInfo = new FileInfo(src);
+                    var destInfo = new FileInfo(dest);
+                    if (!(destInfo.Exists && destInfo.Length == srcInfo.Length &&
+                          destInfo.LastWriteTimeUtc >= srcInfo.LastWriteTimeUtc))
+                    {
+                        Directory.CreateDirectory(destDir);
+                        File.Copy(src, dest, overwrite: true);
+                        Trace.WriteLine($"[GameCubeHandler] Synced Triforce SegaBoot → {dest}");
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Trace.WriteLine($"[GameCubeHandler] SegaBoot sync failed: {ex.Message}");
             }
         }
     }

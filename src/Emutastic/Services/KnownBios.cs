@@ -109,6 +109,10 @@ namespace Emutastic.Services
                 new[]{ "0cdda509e2da83c85bfe423dd87346cc",    // PAL 1.0
                        "339848a0b7c2124cf155276c1e79cbd0",    // PAL 1.1
                        "db92574caab77a7ec99d4605fd6f2450" }), // PAL 1.2
+            // Triforce SegaBoot: the media board's firmware. dolphin_libretro opens the operator
+            // test menu only with it. Recognized by content under any name (SniffSegaBoot).
+            new("Triforce","Triforce","Triforce/segaboot.gcm","SegaBoot — opens the arcade operator test menu",2097152,null,
+                new[]{ "2ef01c0e93f7ee3a0a4b139aa14728b9" }),
         };
 
         // ── Recognition (shared by drag-drop and the ROM-folder auto-import) ──
@@ -136,6 +140,9 @@ namespace Emutastic.Services
                 string? gcRegion = SniffGcIplRegion(openStream);
                 if (gcRegion != null)
                     return All.FirstOrDefault(b => b.Filename == $"GC/{gcRegion}/IPL.bin");
+                // Same size as an IPL, but a SegaBoot dump names itself in its header.
+                if (SniffSegaBoot(openStream))
+                    return All.FirstOrDefault(b => b.Filename == "Triforce/segaboot.gcm");
             }
 
             var sizeMatch = All.FirstOrDefault(b =>
@@ -178,6 +185,26 @@ namespace Emutastic.Services
                 return text.Contains("PAL", StringComparison.Ordinal) ? "EUR" : "USA";
             }
             catch { return null; }
+        }
+
+        internal static bool SniffSegaBoot(Func<System.IO.Stream> openStream)
+        {
+            try
+            {
+                using var s = openStream();
+                byte[] head = new byte[0x30];
+                int read = 0;
+                while (read < head.Length)
+                {
+                    int n = s.Read(head, read, head.Length - read);
+                    if (n <= 0) break;
+                    read += n;
+                }
+                if (read < head.Length) return false;
+                bool magic = head[0x1C] == 0xC2 && head[0x1D] == 0x33 && head[0x1E] == 0x9F && head[0x1F] == 0x3D;
+                return magic && System.Text.Encoding.ASCII.GetString(head, 0x20, 8) == "SegaBoot";
+            }
+            catch { return false; }
         }
 
         // The NTSC GameCube IPL serves both the USA and JAP folders — a

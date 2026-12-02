@@ -50,6 +50,16 @@ sealed class Program
             string? report = args.Length > 1 && !args[1].StartsWith("--", StringComparison.Ordinal) ? args[1] : null;
             Environment.Exit(Emutastic.HardcoreSelfTest.Run(report));
         }
+        // Triforce arcade disc detection against synthetic images, plus a report line for each
+        // real disc given: `Emutastic --selftest-triforce [disc ...]`. Exit 0 = all pass.
+        if (args.Length >= 1 && args[0] == "--selftest-triforce-library")
+        {
+            Environment.Exit(Emutastic.TriforceSelfTest.RunLibrary(args[1..]));
+        }
+        if (args.Length >= 1 && args[0] == "--selftest-triforce")
+        {
+            Environment.Exit(Emutastic.TriforceSelfTest.Run(args[1..]));
+        }
         // Player 1's keyboard, from the Preferences rows to what a core reads (no window, never
         // touches the user's config): `Emutastic --selftest-keyboard [report.log]`. Exit 0 = all pass.
         if (args.Length >= 1 && args[0] == "--selftest-keyboard")

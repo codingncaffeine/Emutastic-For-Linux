@@ -190,6 +190,10 @@ namespace Emutastic.Platform
                     for (int i = 0; i < JOYPAD_COUNT; i++) map[i] = -1;
                     foreach (var m in config.ControllerMappings)
                     {
+                        // Frontend rows (chords, the Triforce cabinet switches) are read raw by the
+                        // session, not through the button map.
+                        if (m.ButtonName is "Disk Swap" or "Save State" or "Load State"
+                            || Services.Triforce.TriforceControls.IsRow(m.ButtonName)) continue;
                         uint libretroId = LibretroInput.GetButtonId(m.ButtonName, console);
                         // A saved binding whose name the translator doesn't know is a BUG
                         // (definition/translator drift — NeoGeo, CDi and the NDS Touch row have

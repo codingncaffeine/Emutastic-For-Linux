@@ -1551,7 +1551,7 @@ public partial class PreferencesWindow : Window
 
     private static readonly (string Category, string[] ConsoleDisplays)[] BiosCategories =
     {
-        ("Nintendo", new[] { "Famicom Disk System", "GameCube", "Game Boy Advance" }),
+        ("Nintendo", new[] { "Famicom Disk System", "GameCube", "Triforce", "Game Boy Advance" }),
         ("Sega",     new[] { "Sega CD", "Saturn" }),
         ("Sony",     new[] { "PlayStation", "PlayStation 2" }),
         ("Microsoft", new[] { "Xbox" }),
@@ -2803,7 +2803,7 @@ public partial class PreferencesWindow : Window
         _ctrl.ButtonChanged += OnControllerButtonChanged;     // fires on the UI timer thread
         _ctrl.ConnectionChanged += _ => PopulateInputDevices();
         this.AddHandler(KeyDownEvent, OnControlsKeyDown, RoutingStrategies.Tunnel);
-        this.AddHandler(KeyUpEvent, (_, e) => _keysDown.Remove(e.Key), RoutingStrategies.Tunnel);
+        this.AddHandler(KeyUpEvent, (_, e) => { _keysDown.Remove(e.Key); OnControlsKeyUp(e.Key); }, RoutingStrategies.Tunnel);
         Deactivated += (_, _) => _keysDown.Clear();   // a key let go elsewhere sends no KeyUp here
 
         PopulateSystemComboBox(sysCombo);
@@ -2966,6 +2966,36 @@ public partial class PreferencesWindow : Window
             foreach (var btn in group) panel.Children.Add(BuildMappingRow(btn.Name));
         }
 
+        // Triforce cabinet switches: GameCube only, one control or a combination of two each.
+        if (_currentConsole == "GameCube")
+        {
+            panel.Children.Add(new TextBlock { Text = "TRIFORCE (ARCADE)", FontSize = 10, FontWeight = FontWeight.SemiBold,
+                FontFamily = Font("PrimaryFont"), Foreground = Brush("TextMutedBrush"), Margin = new Thickness(0, 12, 0, 4) });
+            panel.Children.Add(new Avalonia.Controls.Shapes.Rectangle { Height = 1, Fill = Brush("BorderNormalBrush"), Margin = new Thickness(0, 0, 0, 4) });
+            panel.Children.Add(new TextBlock { Text = Services.Triforce.TriforceControls.Caption + " Press one button, or hold one and press a second for a combination.",
+                FontSize = 11, FontFamily = Font("PrimaryFont"), Foreground = Brush("TextMutedBrush"),
+                TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 6) });
+            foreach (var row in Services.Triforce.TriforceControls.Rows)
+                panel.Children.Add(BuildMappingRow(row));
+
+            // Read-only reference: how the operator menu is driven, with the buttons bound above.
+            _triforceMenuRefs.Clear();
+            panel.Children.Add(new TextBlock { Text = "IN THE OPERATOR MENU", FontSize = 10, FontWeight = FontWeight.SemiBold,
+                FontFamily = Font("PrimaryFont"), Foreground = Brush("TextMutedBrush"), Margin = new Thickness(0, 10, 0, 4) });
+            foreach (var (action, row, fixedText) in Services.Triforce.TriforceControls.MenuReference)
+            {
+                var g = new Grid { Margin = new Thickness(0, 2, 0, 2), ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+                var name = new TextBlock { Text = action, Foreground = Brush("TextSecondaryBrush"), FontSize = 12,
+                    FontFamily = Font("PrimaryFont"), VerticalAlignment = VerticalAlignment.Center };
+                var value = new TextBlock { Foreground = Brush("TextSecondaryBrush"), FontSize = 11, FontFamily = Font("PrimaryFont"),
+                    VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(8, 0, 8, 0) };
+                Grid.SetColumn(value, 1);
+                g.Children.Add(name); g.Children.Add(value);
+                panel.Children.Add(g);
+                _triforceMenuRefs.Add((row, fixedText, value));
+            }
+        }
+
         // Frontend-only rebindable actions (upstream parity), all captured as chords. Save/Load State
         // apply to every console (defaults L3+R2 / L3+L2); Disk Swap only where the core exposes the
         // libretro disk-control interface (default L3+Start).
@@ -2991,6 +3021,8 @@ public partial class PreferencesWindow : Window
         var nameLabel = new TextBlock { Text = buttonName, Foreground = Brush("TextPrimaryBrush"), FontSize = 12, FontFamily = Font("PrimaryFont"),
             VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
         Grid.SetColumn(nameLabel, 0);
+        if (Services.Triforce.TriforceControls.IsRow(buttonName))
+            ToolTip.SetTip(nameLabel, Services.Triforce.TriforceControls.Help(buttonName));
 
         var boxLabel = new TextBlock { Text = "—", Foreground = Brush("TextMutedBrush"), FontSize = 11,
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
@@ -3011,6 +3043,100 @@ public partial class PreferencesWindow : Window
 
     private void RefreshAllRows() { for (int i = 0; i < _ctrlRows.Count; i++) RefreshRow(i); }
 
+    // The operator-menu reference lines under the Triforce rows: (row whose binding it shows,
+    // fixed text or null, the value TextBlock). Rebuilt with the panel, refreshed with the rows.
+    private readonly List<(string Row, string? Fixed, TextBlock Value)> _triforceMenuRefs = new();
+
+    private void RefreshTriforceMenuRefs()
+    {
+        foreach (var (row, fixedText, value) in _triforceMenuRefs)
+        {
+            string? id = TriforceRowIdentifier(row) ?? (_isKeyboardMode
+                ? Services.Triforce.TriforceControls.DefaultKeyboard(row)
+                : Services.Triforce.TriforceControls.DefaultController(row));
+            string binding = _isKeyboardMode ? Services.Triforce.TriforceControls.DescribeKeyboard(id)
+                                             : Services.Triforce.TriforceControls.DescribeController(id);
+            value.Text = fixedText != null ? $"{fixedText} ({binding})" : $"{row}: {binding}";
+        }
+    }
+
+    // A Triforce row shows its binding, or its default when it has none; a single control that a
+    // GameCube button also uses is flagged, since one press would then do both.
+    private void RefreshTriforceRow(CtrlRow row)
+    {
+        string? id = TriforceRowIdentifier(row.ButtonName);
+        bool isDefault = id == null;
+        if (isDefault)
+            id = _isKeyboardMode ? Services.Triforce.TriforceControls.DefaultKeyboard(row.ButtonName)
+                                 : Services.Triforce.TriforceControls.DefaultController(row.ButtonName);
+        string text = _isKeyboardMode ? Services.Triforce.TriforceControls.DescribeKeyboard(id)
+                                      : Services.Triforce.TriforceControls.DescribeController(id);
+        string? clash = TriforceClash(id!);
+        row.Box.Background = Brush("BgQuaternaryBrush");
+        row.BoxLabel.Text = clash != null ? "⚠ " + text : text;
+        row.BoxLabel.Foreground = Brush(isDefault ? "TextSecondaryBrush" : "TextPrimaryBrush");
+        ToolTip.SetTip(row.Box, clash != null ? $"Also bound to {clash}: one press does both."
+            : isDefault ? "Default. Click to change." : null);
+        RefreshTriforceMenuRefs();
+    }
+
+    // The stored identifier of a Triforce row ("4", "7+6", "D5", "LeftShift+D5"), or null for none.
+    private string? TriforceRowIdentifier(string row)
+    {
+        if (!_ctrlMappings.TryGetValue(row, out var m)) return null;
+        if (!string.IsNullOrEmpty(m.ChordIdentifier)) return m.ChordIdentifier;
+        if (_isKeyboardMode) return m.Key != Key.None ? m.Key.ToString() : null;
+        return m.InputType == Services.InputType.Controller ? m.ControllerButtonId.ToString() : null;
+    }
+
+    // The GameCube button bound to the same single control, if any.
+    private string? TriforceClash(string id)
+    {
+        if (id.Contains('+')) return null;
+        foreach (var m in _ctrlMappings.Values)
+        {
+            if (Services.Triforce.TriforceControls.IsRow(m.ButtonName) || !string.IsNullOrEmpty(m.ChordIdentifier)) continue;
+            if (Services.LibretroInput.GetButtonId(m.ButtonName, _currentConsole) == uint.MaxValue) continue;
+            bool same = _isKeyboardMode ? m.Key != Key.None && m.Key.ToString() == id
+                                        : m.InputType == Services.InputType.Controller && m.ControllerButtonId.ToString() == id;
+            if (same) return m.ButtonName;
+        }
+        // On the keyboard a GameCube button can also be playing on a built-in key.
+        if (_isKeyboardMode && Enum.TryParse<Key>(id, out var key)
+            && Configuration.ControllerDefinitions.AllControllers.TryGetValue(_currentConsole, out var def))
+            foreach (var b in def.Buttons)
+                if (!_ctrlMappings.ContainsKey(b.Name) && BuiltInKeyFor(b.Name) == key) return b.Name;
+        return null;
+    }
+
+    // Commit a Triforce row: one control ("4" / "D5") or two ("7+6" / "LeftShift+D5").
+    private void CommitTriforceRow(string row, string identifier, string display)
+    {
+        _ctrlMappings[row] = new Services.InputMapping
+        {
+            ConsoleName = _currentConsole, ButtonName = row,
+            InputType = _isKeyboardMode ? Services.InputType.Keyboard : Services.InputType.Controller,
+            Key = _isKeyboardMode && !identifier.Contains('+') && Enum.TryParse<Key>(identifier, out var k) ? k : Key.None,
+            ControllerButtonId = !_isKeyboardMode && !identifier.Contains('+') && uint.TryParse(identifier, out var b) ? b : 0,
+            DisplayText = display,
+            ChordIdentifier = identifier,
+        };
+        _chordFirstKey = null; _chordFirstCtrl = null; _chordFirstDisplay = null;
+        int cur = _waitingRowIndex;
+        _waitingRowIndex = -1;
+        RefreshRow(cur);
+        if (_ctrl != null) _ctrl.RawMode = false;
+    }
+
+    // Key-up while a Triforce row waits: letting go of the only key pressed binds that key alone.
+    private void OnControlsKeyUp(Key key)
+    {
+        if (!_isKeyboardMode || _waitingRowIndex < 0 || _chordFirstKey != key) return;
+        string row = _ctrlRows[_waitingRowIndex].ButtonName;
+        if (!Services.Triforce.TriforceControls.IsRow(row)) return;
+        CommitTriforceRow(row, key.ToString(), KeyToDisplayString(key));
+    }
+
     private void RefreshRow(int idx)
     {
         if (idx < 0 || idx >= _ctrlRows.Count) return;
@@ -3018,6 +3144,11 @@ public partial class PreferencesWindow : Window
         if (idx == _waitingRowIndex)
         {
             row.Box.Background = Brush("AccentBrush"); row.BoxLabel.Text = "Press…"; row.BoxLabel.Foreground = Brushes.White; return;
+        }
+        if (Services.Triforce.TriforceControls.IsRow(row.ButtonName))
+        {
+            RefreshTriforceRow(row);
+            return;
         }
         if (_ctrlMappings.TryGetValue(row.ButtonName, out var m) && !string.IsNullOrEmpty(m.DisplayText) && m.DisplayText != "Not mapped")
         {
@@ -3120,6 +3251,22 @@ public partial class PreferencesWindow : Window
         string btnName = _ctrlRows[_waitingRowIndex].ButtonName;
         string display = KeyToDisplayString(e.Key);
 
+        // Triforce rows: the first key waits; a second key while it is held makes a combination,
+        // letting go of it alone binds it alone (OnControlsKeyUp).
+        if (Services.Triforce.TriforceControls.IsRow(btnName))
+        {
+            e.Handled = true;
+            if (_chordFirstKey == null)
+            {
+                _chordFirstKey = e.Key; _chordFirstDisplay = display;
+                _ctrlRows[_waitingRowIndex].BoxLabel.Text = $"{display} + …";
+                return;
+            }
+            if (e.Key == _chordFirstKey.Value) return;
+            CommitTriforceRow(btnName, $"{_chordFirstKey.Value}+{e.Key}", $"{_chordFirstDisplay} + {display}");
+            return;
+        }
+
         // Frontend chords (Disk Swap / Save State / Load State) are captured as a CHORD: first press
         // becomes the candidate first half, a second DIFFERENT press commits both as "KeyA+KeyB".
         if (IsChordButton(btnName))
@@ -3143,8 +3290,29 @@ public partial class PreferencesWindow : Window
 
     private void OnControllerButtonChanged(uint rawId, bool isPressed)
     {
-        if (_isKeyboardMode || !isPressed || _waitingRowIndex < 0) return;
+        if (_isKeyboardMode || _waitingRowIndex < 0) return;
         string btnName = _ctrlRows[_waitingRowIndex].ButtonName;
+
+        // Triforce rows: hold one control and press a second for a combination; let go of the
+        // first alone to bind it alone.
+        if (Services.Triforce.TriforceControls.IsRow(btnName))
+        {
+            string name = Services.Triforce.TriforceControls.PadName((int)rawId);
+            if (isPressed)
+            {
+                if (_chordFirstCtrl == null)
+                {
+                    _chordFirstCtrl = rawId; _chordFirstDisplay = name;
+                    _ctrlRows[_waitingRowIndex].BoxLabel.Text = $"{name} + …";
+                }
+                else if (rawId != _chordFirstCtrl.Value)
+                    CommitTriforceRow(btnName, $"{_chordFirstCtrl.Value}+{rawId}", $"{_chordFirstDisplay} + {name}");
+            }
+            else if (_chordFirstCtrl == rawId)
+                CommitTriforceRow(btnName, rawId.ToString(), name);
+            return;
+        }
+        if (!isPressed) return;
         string display = rawId >= 110 ? StickDirToString(rawId)
             : rawId == 100 ? "L2" : rawId == 101 ? "R2"
             : rawId == 6 ? "Start" : rawId == 7 ? "L3" : rawId == 8 ? "R3" : $"Button {rawId}";

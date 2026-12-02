@@ -119,6 +119,14 @@ namespace Emutastic.Services
             Directory.CreateDirectory(Path.GetDirectoryName(localCard)!);
             File.WriteAllBytes(localCard, RandomNumberGenerator.GetBytes(3000));
             File.WriteAllBytes(localBios, RandomNumberGenerator.GetBytes(3000));
+            // Triforce (Dolphin's User/Triforce): operator settings and a player card are saves; the
+            // DIMM scratch image and the SegaBoot copy are not.
+            string triDir = Path.Combine(saves, "GameCube", "User", "Triforce");
+            Directory.CreateDirectory(triDir);
+            File.WriteAllBytes(Path.Combine(triDir, "tribackup_GABJ01.bin"), RandomNumberGenerator.GetBytes(3000));
+            File.WriteAllBytes(Path.Combine(triDir, "tricard_GABJ01_0.bin"), RandomNumberGenerator.GetBytes(3000));
+            File.WriteAllBytes(Path.Combine(triDir, "tridimm_GABJ01.bin"), RandomNumberGenerator.GetBytes(3000));
+            File.WriteAllBytes(Path.Combine(triDir, "segaboot.gcm"), RandomNumberGenerator.GetBytes(3000));
             // A PlayStation BIOS in a console folder that syncs whole, and Azahar's NAND and SD card:
             // a system archive and its ticket stay out, while a game save under title/.../data and
             // the system settings under nand/data are saves.
@@ -154,12 +162,16 @@ namespace Emutastic.Services
             var result = await first;
 
             Check(fake.RepoCreated && fake.RejectedBeforeCreate == 0, "this PC's repository was created before anything was uploaded");
-            Check(result == new GitHubSyncService.SyncResult(6, 2, 0),
-                  $"6 up (five saves and the library), 2 down, 0 errors — got {result.Uploaded} up, {result.Downloaded} down, {result.Errors} errors");
+            Check(result == new GitHubSyncService.SyncResult(8, 2, 0),
+                  $"8 up (seven saves and the library), 2 down, 0 errors — got {result.Uploaded} up, {result.Downloaded} down, {result.Errors} errors");
             Check(fake.Has("BatterySaves/PSP/PSP/SAVEDATA/ULUS00003/LOCAL.BIN"), "this PC's save was uploaded");
             Check(!fake.PutPaths.Any(p => p.Contains("/TEXTURES/")), "no texture pack was uploaded");
             Check(fake.Has("BatterySaves/GameCube/User/GC/USA/Card A/01-TEST-save.gci"), "a GameCube memory card was uploaded");
             Check(!fake.PutPaths.Any(p => p.EndsWith("/IPL.bin", StringComparison.OrdinalIgnoreCase)), "no GameCube BIOS copy was uploaded");
+            Check(fake.Has("BatterySaves/GameCube/User/Triforce/tribackup_GABJ01.bin")
+                  && fake.Has("BatterySaves/GameCube/User/Triforce/tricard_GABJ01_0.bin"), "Triforce operator settings and a player card were uploaded");
+            Check(!fake.PutPaths.Any(p => p.Contains("/tridimm_") || p.EndsWith("/segaboot.gcm", StringComparison.OrdinalIgnoreCase)),
+                  "no Triforce DIMM image or SegaBoot copy was uploaded");
             Check(!fake.PutPaths.Any(p => p.EndsWith("/scph5501.bin", StringComparison.OrdinalIgnoreCase)), "no PlayStation BIOS was uploaded");
             Check(fake.Has($"BatterySaves/3DS/Azahar/sdmc/Nintendo 3DS/{Id}/{Id}/title/00040000/00012300/data/00000001/main")
                   && fake.Has($"BatterySaves/3DS/Azahar/nand/data/{Id}/sysdata/00010017/00000000/config"),
@@ -185,8 +197,8 @@ namespace Emutastic.Services
             var up = list.Where(p => p.Phase == GitHubSyncService.SyncPhase.Uploading).ToList();
             var down = list.Where(p => p.Phase == GitHubSyncService.SyncPhase.Downloading).ToList();
             Check(list.Count > 0 && list[0].Phase == GitHubSyncService.SyncPhase.Checking, "progress starts in the checking phase");
-            Check(up.Count > 0 && up.All(p => p.Total == 5) && up[0].Done == 0 && up[^1].Done == 5,
-                  $"upload progress runs 0 → 5 of 5 ({up.Count} report(s))");
+            Check(up.Count > 0 && up.All(p => p.Total == 7) && up[0].Done == 0 && up[^1].Done == 7,
+                  $"upload progress runs 0 → 7 of 7 ({up.Count} report(s))");
             Check(down.Count > 0 && down.All(p => p.Total == 2) && down[0].Done == 0 && down[^1].Done == 2,
                   $"download progress runs 0 → 2 of 2 ({down.Count} report(s))");
             Check(down.Zip(down.Skip(1)).All(z => z.Second.Done >= z.First.Done), "download progress never goes backwards");
@@ -198,10 +210,10 @@ namespace Emutastic.Services
             string logPath = Path.Combine(AppPaths.GetFolder("Logs"), "cloudsync.log");
             string log = File.Exists(logPath) ? File.ReadAllText(logPath) : "";
             Check(log.Contains($"Full sync started: tester/{RepoName}"), "the log records the start and the repository");
-            Check(log.Contains("Upload: 5 of 5 local save file(s)"), "the log records the upload plan");
+            Check(log.Contains("Upload: 7 of 7 local save file(s)"), "the log records the upload plan");
             Check(log.Contains("Download: 2 cloud file(s)") && log.Contains("4 skipped as non-save data"),
                   "the log records the download plan and the skipped texture pack, BIOS copy, 3DS system archive and C64 hard drive");
-            Check(log.Contains("Full sync: 6 up, 2 down, 0 errors"), "the log records the result");
+            Check(log.Contains("Full sync: 8 up, 2 down, 0 errors"), "the log records the result");
 
             Console.WriteLine("--- repeat sync");
             int putsBefore = fake.PutPaths.Count(p => p.StartsWith("BatterySaves/", StringComparison.Ordinal));

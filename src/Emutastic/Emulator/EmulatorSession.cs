@@ -414,6 +414,7 @@ namespace Emutastic.Emulator
             UpdateChordKey(_diskSwapChord,  scancode, down);
             UpdateChordKey(_saveStateChord, scancode, down);
             UpdateChordKey(_loadStateChord, scancode, down);
+            if ((uint)scancode < (uint)_keyScHeld.Length) _keyScHeld[scancode] = down;
             if (_handler.ReadsKeyboard)
             {
                 // A computer: the key goes to the machine; only keys it lacks stay frontend keys.
@@ -574,6 +575,7 @@ namespace Emutastic.Emulator
                 _input.Initialize();
                 _input.LoadConfiguration(_console, App.Configuration);   // honor the Controls-panel bindings
                 LoadFrontendChords();                                    // P1 Disk Swap / Save State / Load State chords (+ defaults)
+                LoadTriforceControls();                                  // GameCube: Coin / Test / Service rows per player
                 // In-game controller hot-plug feedback: named connect/disconnect in the same
                 // transient OSD slot as disc swaps — mirrors upstream EmulatorWindow's status-tick
                 // diff (be69750). Fires on the emu thread; ShowDiskMessage only sets volatile fields.
@@ -581,6 +583,13 @@ namespace Emutastic.Emulator
                     ShowDiskMessage($"Controller {(connected ? "connected" : "disconnected")}: {name}", 5);
                 // Free the previous session's deferred core handle before dlopen'ing a fresh one
                 // (prevents the stale-globals 2nd-launch failure for mupen64/dolphin/ppsspp-class cores).
+                // A Triforce disc needs a Dolphin core built with Triforce support (2026-02 on);
+                // an older one would boot it as a GameCube game and stall.
+                if (IsTriforceDisc && !Services.Triforce.TriforceCoreSupport.Supports(_corePath))
+                {
+                    error = Services.Triforce.TriforceCoreSupport.UpdateMessage;
+                    return false;
+                }
                 LibretroCore.FreeStaleDll();
                 _core = new LibretroCore(_corePath);
                 // System (BIOS) and save dirs follow XDG/portable layout (AppPaths creates them);
@@ -2740,6 +2749,16 @@ namespace Emutastic.Emulator
             if (port == 0 && device == SdlInput.RETRO_DEVICE_JOYPAD
                 && id == LibretroInput.JOYPAD_L && _fdsSideChangeFrames > 0)
                 return 1;
+
+            // GameCube: RetroPad Select and L are the Triforce Coin and Test switches in
+            // dolphin_libretro, so they come only from the Triforce rows (an unmapped pad's LB
+            // would otherwise open the operator menu). Service presses L3 + R3 on top of the pad.
+            if (_triforce != null && device == SdlInput.RETRO_DEVICE_JOYPAD && port < 4)
+            {
+                if (id == LibretroInput.JOYPAD_SELECT) return TriforceHeld((int)port, 0) ? 1 : 0;
+                if (id == LibretroInput.JOYPAD_L) return TriforceHeld((int)port, 1) ? 1 : 0;
+                if ((id == LibretroInput.JOYPAD_L3 || id == LibretroInput.JOYPAD_R3) && TriforceHeld((int)port, 2)) return 1;
+            }
             int v = _input.GetInputState(port, device, index, id);
             if (v != 0 && _handler.ReadsKeyboard && _padDiag < 20) { _padDiag++; Trace.WriteLine($"[Pad] port {port} device {device} index {index} id {id} = {v}"); }
             // Turbo gate (upstream's TurboGate): a held turbo button reports pressed only during the
@@ -2813,6 +2832,72 @@ namespace Emutastic.Emulator
                     break;
                 }
             return chord;
+        }
+
+        // ── Triforce cabinet switches (GameCube) ────────────────────────────────────────────────────
+        // Per port, per row (Coin, Test, Service): the pad controls that must all be held, in the
+        // panel raw-id space; player 1 also has the keyboard's scancodes. Empty row = its default.
+        private sealed class TriforceBindings
+        {
+            public readonly int[][][] Pad = new int[4][][];
+            public readonly int[][] Keys = new int[3][];
+        }
+        private TriforceBindings? _triforce;
+        private readonly bool[] _keyScHeld = new bool[512];
+
+        private void LoadTriforceControls()
+        {
+            if (_console != "GameCube") { _triforce = null; return; }
+            var t = new TriforceBindings();
+            var cfg = App.Configuration;
+            var rows = Services.Triforce.TriforceControls.Rows;
+            for (int port = 0; port < 4; port++)
+            {
+                var pc = cfg?.GetInputConfiguration($"{_console}_P{port + 1}");
+                if (port == 0 && pc != null && pc.ControllerMappings.Count == 0 && pc.KeyboardMappings.Count == 0)
+                    pc = cfg!.GetInputConfiguration(_console);   // legacy single-player saves
+                t.Pad[port] = new int[rows.Length][];
+                for (int r = 0; r < rows.Length; r++)
+                {
+                    string? id = pc?.ControllerMappings.FirstOrDefault(m =>
+                        string.Equals(m.ButtonName, rows[r], StringComparison.OrdinalIgnoreCase))?.InputIdentifier;
+                    var ids = Services.Triforce.TriforceControls.ParseController(id);
+                    t.Pad[port][r] = ids.Length > 0 ? ids
+                        : Services.Triforce.TriforceControls.ParseController(Services.Triforce.TriforceControls.DefaultController(rows[r]));
+                }
+                if (port != 0) continue;
+                for (int r = 0; r < rows.Length; r++)
+                {
+                    string? id = pc?.KeyboardMappings.FirstOrDefault(m =>
+                        string.Equals(m.ButtonName, rows[r], StringComparison.OrdinalIgnoreCase))?.InputIdentifier;
+                    var names = Services.Triforce.TriforceControls.ParseKeyboard(id);
+                    if (names.Length == 0)
+                        names = Services.Triforce.TriforceControls.ParseKeyboard(Services.Triforce.TriforceControls.DefaultKeyboard(rows[r]));
+                    var sc = names.Select(KeyNameToScancode).ToArray();
+                    t.Keys[r] = sc.Any(x => x < 0) ? Array.Empty<int>() : sc;   // an unmappable key disables the row's keyboard half
+                }
+            }
+            _triforce = t;
+            Trace.WriteLine("[Emu] Triforce rows P1: " + string.Join(", ", rows.Select((r, i) =>
+                $"{r} pad {string.Join("+", t.Pad[0][i])} keys {string.Join("+", t.Keys[i])}")));
+        }
+
+        private bool TriforceHeld(int port, int row)
+        {
+            var t = _triforce;
+            if (t == null) return false;
+            var pad = t.Pad[port][row];
+            if (pad.Length > 0)
+            {
+                bool all = true;
+                foreach (int raw in pad) if (!_input.IsRawControlDown(raw, port)) { all = false; break; }
+                if (all) return true;
+            }
+            if (port != 0) return false;
+            var keys = t.Keys[row];
+            if (keys.Length == 0) return false;
+            foreach (int sc in keys) if (!_keyScHeld[sc]) return false;
+            return true;
         }
 
         // Parse the P1 frontend chords from config. Called from Start() after LoadConfiguration so
@@ -4006,7 +4091,8 @@ namespace Emutastic.Emulator
 
         // Test hook (a computer's keyboard): EMUTASTIC_TEST_TYPE="FRAME:TEXT[|FRAME:TEXT...]" types TEXT from the core's FRAME-th
         // input poll on, each key 3 polls down and 3 up, through OnGlKey (the window's own key path). TEXT: letters,
-        // digits, space, \n for RETURN, and * + = " $ typed as on a US keyboard (SHIFT where it needs one).
+        // digits, space, \n for RETURN, and * + = " $ typed as on a US keyboard (SHIFT where it needs one);
+        // {F1}..{F12} press a function key (F5 quick save, F7 quick load).
         private readonly string? _testType = Environment.GetEnvironmentVariable("EMUTASTIC_TEST_TYPE");
         private int _testPolls;
         private void TestTypeStep()
@@ -4019,7 +4105,8 @@ namespace Emutastic.Emulator
             {
                 int colon = piece.IndexOf(':');
                 if (colon < 0 || !int.TryParse(piece[..colon], out int start)) continue;
-                string pt = piece[(colon + 1)..].Replace("\\n", "\n");
+                string pt = System.Text.RegularExpressions.Regex.Replace(piece[(colon + 1)..].Replace("\\n", "\n"),
+                    @"\{F(1[0-2]|[1-9])\}", m => ((char)(0xE000 + int.Parse(m.Groups[1].Value))).ToString());
                 int pos = poll - start;
                 if (pos >= 0 && pos / 6 < pt.Length) { text = pt; t = pos; break; }
             }
@@ -4027,6 +4114,7 @@ namespace Emutastic.Emulator
             char ch = char.ToUpperInvariant(text[t / 6]);
             int sc = ch switch
             {
+                >= '\uE001' and <= '\uE00C' => 58 + (ch - '\uE001'),   // {F1}..{F12}
                 >= 'A' and <= 'Z' => 4 + (ch - 'A'),
                 >= '1' and <= '9' => 30 + (ch - '1'),
                 '0' => 39, ' ' => 44, '\n' => 40, ',' => 54, '"' => 52, '*' => 37, '+' => 46, '=' => 46, '$' => 33,
@@ -4305,6 +4393,7 @@ namespace Emutastic.Emulator
                 if (raConfig == null || !raConfig.IsConfigured) return;
                 string consoleName = HandlerConsoleName;
                 if (Services.RetroAchievementsClient.GetConsoleId(consoleName) == 0) return;
+                if (IsTriforceDisc) return;   // no achievement session for arcade discs (InitRetroAchievements)
                 bool patched = _game != null && Services.HdPackService.ActiveModHasRomPatch(_game);
                 var (hardcore, reason) = Services.HardcoreLaunchPolicy.Evaluate(raConfig.HardcoreMode, consoleName, patched);
                 _raHardcoreIntent = hardcore;
@@ -4316,6 +4405,9 @@ namespace Emutastic.Emulator
                 Trace.WriteLine($"[RA] Launch decision failed: {ex.Message}");
             }
         }
+
+        private bool IsTriforceDisc =>
+            HandlerConsoleName == "GameCube" && Services.Triforce.TriforceDisc.Detect(_romPath) != null;
 
         private void InitRetroAchievements()
         {
@@ -4334,6 +4426,15 @@ namespace Emutastic.Emulator
                 {
                     Trace.WriteLine($"[RA] No RA console ID for '{consoleName}' — skipping.");
                     ShowDiskMessage($"RetroAchievements: {consoleName} not supported", 5);
+                    return;
+                }
+
+                // Triforce arcade discs share the GameCube format, but RetroAchievements covers only
+                // the home console's library: asking it would only ever come back "not in database".
+                if (IsTriforceDisc)
+                {
+                    Trace.WriteLine("[RA] Triforce arcade disc — RetroAchievements has no sets for these; skipping.");
+                    RaOutcomeResult = "not_supported";
                     return;
                 }
 

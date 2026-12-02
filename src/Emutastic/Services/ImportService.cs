@@ -1,4 +1,5 @@
 ﻿using Emutastic.Services.Archives;
+using Emutastic.Services.Triforce;
 using System.Linq;
 using Emutastic.Models;
 using Emutastic.Services;
@@ -715,6 +716,14 @@ namespace Emutastic.Services
                     return;
                 }
 
+                // A GameCube-format disc (Triforce arcade discs included) names itself with the
+                // magic word at offset 0x1C of the disc header.
+                if (ext.Equals(".iso", StringComparison.OrdinalIgnoreCase) && TriforceDisc.IsGameCubeDiscImage(romPath))
+                {
+                    await ImportRomFileAsync(romPath, "GameCube", fileName);
+                    return;
+                }
+
                 // 1. Try to identify via Redump/No-Intro DAT hash lookup.
                 string? autoConsole = null;
                 string? autoTitle   = null;
@@ -787,9 +796,26 @@ namespace Emutastic.Services
             await ImportRomFileAsync(romPath, RomService.DetectConsole(romPath), fileName);
         }
 
+        // MAME BIOS root sets: firmware an arcade core loads from beside the game, never a game.
+        // Imported as Arcade "games" they only fail to start.
+        private static readonly HashSet<string> ArcadeBiosSets = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "neogeo", "pgm", "naomi", "naomi2", "naomigd", "awbios", "hod2bios", "f355bios", "f355dlx",
+            "airlbios", "triforce", "chihiro", "segasp", "hikaru", "stvbios", "skns", "cpzn1", "cpzn2",
+            "decocass", "megaplay", "megatech", "playch10", "nss", "sys573", "isgsm", "crysbios",
+            "ar_bios", "alg_bios", "aleck64", "macsbios", "aes",
+        };
+
         private async Task ImportRomFileAsync(string romPath, string console, string fileName,
             string? overrideTitle = null, string? originalSourcePath = null)
         {
+            if (console is "Arcade" or "NeoGeo" && ArcadeBiosSets.Contains(Path.GetFileNameWithoutExtension(romPath)))
+            {
+                ImportLog($"[{fileName}] SKIPPED — arcade BIOS set, not a game");
+                StatusChanged?.Invoke($"Skipped {fileName} — it is an arcade BIOS set, not a game");
+                return;
+            }
+
             // Capture the user's original selection BEFORE any defensive
             // extraction reassigns romPath. This is what the per-console
             // Refresh Library action keys off — the actual on-disk location
@@ -813,11 +839,32 @@ namespace Emutastic.Services
                     romPath = extracted;
                     fileName = Path.GetFileName(extracted);
                 }
+                else if (console == "GameCube")
+                {
+                    // Dolphin cannot open an archive, so an archive with no GameCube disc inside
+                    // would only ever fail to launch (e.g. a PC-based arcade game zipped up).
+                    ImportLog($"[{fileName}] SKIPPED — archive holds no GameCube or Triforce disc image");
+                    StatusChanged?.Invoke($"Skipped {fileName} — it holds no GameCube or Triforce disc image");
+                    return;
+                }
                 else
                 {
                     ImportLog($"[{fileName}] WARN — defensive extract failed, importing as-is (may not launch)");
                 }
             }
+
+            // Triforce arcade discs share the GameCube format; the boot.id file tells them apart.
+            // Discs Dolphin cannot play (touch-screen games, the board's firmware update disc) are
+            // turned away here with the reason, instead of becoming entries that never start.
+            TriforceDiscInfo? triforce = console == "GameCube" ? TriforceDisc.Detect(romPath) : null;
+            if (triforce != null && TriforceCatalog.UnplayableReason(triforce.Kind) is { } why)
+            {
+                ImportLog($"[{fileName}] SKIPPED — Triforce {triforce.BootId}: {why}");
+                StatusChanged?.Invoke($"Skipped {fileName} — it {why}");
+                return;
+            }
+            if (triforce != null)
+                ImportLog($"[{fileName}] Triforce disc {(triforce.FromNameOnly ? "(by name)" : triforce.BootId)} → {(TriforceCatalog.IsKnown(triforce.Code) ? triforce.Kind.ToString() : "board code unknown to Dolphin: " + triforce.Code)}");
 
             // ── Copy to library folder if configured ──
             // The user's CopyToLibrary setting decides whether a game is copied, in portable mode too (the
@@ -1087,7 +1134,8 @@ namespace Emutastic.Services
                         _db.UpdateCoverArt(game.Id, artworkPath);
                         game.CoverArtPath = artworkPath;
 
-                        if (metadata != null && !string.IsNullOrWhiteSpace(metadata.Title))
+                        // A Triforce game keeps the title from its file (the arcade lookup returns odd casing).
+                        if (metadata != null && !string.IsNullOrWhiteSpace(metadata.Title) && triforce == null)
                             game.Title = metadata.Title;
                         PersistMetadataFields(game, metadata);
 
@@ -1095,7 +1143,8 @@ namespace Emutastic.Services
                     }
                     else if (ssArtPath != null || existingSS != null)
                     {
-                        if (metadata != null && !string.IsNullOrWhiteSpace(metadata.Title))
+                        // A Triforce game keeps the title from its file (the arcade lookup returns odd casing).
+                        if (metadata != null && !string.IsNullOrWhiteSpace(metadata.Title) && triforce == null)
                             game.Title = metadata.Title;
                         PersistMetadataFields(game, metadata);
                         GameImported?.Invoke(game);
