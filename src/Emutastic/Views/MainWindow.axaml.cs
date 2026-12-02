@@ -741,7 +741,11 @@ public partial class MainWindow : Window
             if (!string.IsNullOrEmpty(g.Console))
                 _ = Services.GitHubSyncService.Instance.UploadConsoleExtraSavesAsync(g.Console);
         };
-        // RetroAchievements session results: the host writes neither DB nor config, so the
+        // A game that could not start (the host's session start failed) says why, like the
+        // BIOS-required dialog; before, it ended without a word.
+        Services.GameHostLauncher.OnLaunchFailed += (g, msg) =>
+            _ = new ConfirmDialog(g != null ? $"Couldn't start {g.Title}" : "Couldn't start the game",
+                msg, "OK", infoOnly: true).ShowDialog<bool>(this);
         // Play stats (upstream's UpdatePlayCount at launch + play-time accrual): recorded at
         // session end — DB row + the in-memory Game object, so open views (detail card stat
         // pills, Recently Played) reflect the session without a library reload. Off-UI thread;
@@ -760,6 +764,7 @@ public partial class MainWindow : Window
             }
             catch (Exception ex) { System.Diagnostics.Trace.WriteLine($"[PlayStats] record failed: {ex.Message}"); }
         };
+        // RetroAchievements session results: the host writes neither DB nor config, so the
         // identification outcome, live-progress snapshot, and any refreshed login token are
         // ingested here (off-UI thread — DB + config only, no controls touched).
         Services.GameHostLauncher.OnRaSessionResults = (g, res) =>

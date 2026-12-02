@@ -68,6 +68,9 @@ namespace Emutastic.Services
 
         /// <summary>Launch a game. <paramref name="onExit"/> is invoked on the UI thread when the game
         /// ends (result is null on a crash / missing results file).</summary>
+        /// <summary>Raised on the UI thread when a game host could not start its session.</summary>
+        public static event Action<Models.Game?, string>? OnLaunchFailed;
+
         public static void Launch(string corePath, string romPath, string console, Action<GameHostResult?>? onExit = null)
             => Launch(corePath, romPath, console, game: null, loadStatePath: null, onExit);
 
@@ -294,6 +297,13 @@ namespace Emutastic.Services
                 }
 
                 Trace.WriteLine($"[Launcher] game host exited: code={result?.ExitCode}, playSeconds={result?.PlaySeconds}");
+
+                // A session that never started (exit 3) used to end in silence; say why.
+                if (result is { ExitCode: 3 } && OnLaunchFailed != null)
+                {
+                    string msg = string.IsNullOrWhiteSpace(result.Error) ? "The game failed to start." : result.Error!;
+                    Dispatcher.UIThread.Post(() => OnLaunchFailed?.Invoke(game, msg));
+                }
 
                 // Play stats: count the session + add its seconds (a crashed host — null result —
                 // still counts the play; its seconds are simply unknown). Off-UI thread.

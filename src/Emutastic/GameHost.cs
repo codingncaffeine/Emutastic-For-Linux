@@ -283,7 +283,7 @@ namespace Emutastic
             {
                 Trace.WriteLine($"[Host] session start failed: {error}");
                 session.Dispose();
-                WriteResults(resultsPath, 3, 0);
+                WriteResults(resultsPath, 3, 0, error: error);
                 return 3;
             }
             if (!mainThread) session.WaitForExit();   // inline mode already blocked until the game exited
@@ -334,7 +334,7 @@ namespace Emutastic
         // Atomic results handoff to the parent: write <path>.tmp then rename. A crashed child writes
         // nothing → the parent treats "no file + non-zero exit" as a crash.
         private static void WriteResults(string path, int exitCode, int playSeconds,
-                                         Emutastic.Emulator.EmulatorSession? session = null)
+                                         Emutastic.Emulator.EmulatorSession? session = null, string? error = null)
         {
             if (string.IsNullOrEmpty(path)) return;
             try
@@ -343,6 +343,7 @@ namespace Emutastic
                 {
                     ExitCode = exitCode,
                     PlaySeconds = playSeconds,
+                    Error = error,
                     // RetroAchievements session results — the host writes neither DB nor
                     // config (conventions), so identification + live progress + a refreshed
                     // login token ride home here for the parent to ingest.
@@ -363,6 +364,8 @@ namespace Emutastic
     {
         public int ExitCode { get; set; }
         public int PlaySeconds { get; set; }
+        /// <summary>Why the session did not start (exit code 3), for the parent to show.</summary>
+        public string? Error { get; set; }
         // RetroAchievements session results (0/empty/null when RA was off or didn't land).
         public int RaGameId { get; set; }
         public string RaOutcome { get; set; } = "";
