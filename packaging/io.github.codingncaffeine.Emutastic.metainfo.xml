@@ -63,6 +63,14 @@
   </supports>
 
   <releases>
+    <release version="1.9.6" date="2026-12-02">
+      <description>
+        <p>Everything in the latest Dolphin core, including Triforce arcade games: recognized by their contents, with
+           Coin, Test and Service controls in Preferences → Controls → GameCube and the boot firmware in System Files.
+           Dolphin's system data now installs with the core, so every GameCube game gets its per-game fixes. The
+           GameCube Z button reaches the game with a custom layout.</p>
+      </description>
+    </release>
     <release version="1.9.5" date="2026-11-24">
       <description>
         <p>The Commodore 64, run by Kernal64, Emutastic's own cycle-exact C64 core (downloadable from Preferences →
