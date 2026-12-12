@@ -63,6 +63,12 @@
   </supports>
 
   <releases>
+    <release version="1.9.7" date="2026-12-12">
+      <description>
+        <p>Arcade games take a coin again: in 1.9.6 the Coin button did nothing with saved controller buttons for
+           Arcade. Saved buttons are used as they are.</p>
+      </description>
+    </release>
     <release version="1.9.6" date="2026-12-02">
       <description>
         <p>Everything in the latest Dolphin core, including Triforce arcade games: recognized by their contents, with
