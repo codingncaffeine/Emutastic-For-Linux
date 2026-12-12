@@ -241,8 +241,42 @@ namespace Emutastic
             input.RefreshDevices();
             Check(input.Devices.Count == realCount, "all virtual devices detached cleanly");
 
+            SavedRowsReachTheCore(input);
+
             Console.WriteLine(_failures == 0 ? "=== PASS ===" : $"=== FAIL ({_failures} check(s)) ===");
             return _failures == 0 ? 0 : 1;
+        }
+
+        // Every button row of every console, saved as the Controls panel saves it, must press its
+        // own RetroPad button. Each row is bound alone, so a press can only come from that row.
+        static void SavedRowsReachTheCore(SdlInput input)
+        {
+            Console.WriteLine("--- saved bindings: every console's button rows reach the core");
+            const int PadButton = 4;   // Back
+            using var pad = new Virtual("Virtual Row Pad", SDL_JOYSTICK_TYPE_GAMEPAD, axes: 6, buttons: 21, hats: 0);
+            Pump(input);
+            input.RefreshDevices();
+
+            int rows = 0;
+            var dead = new List<string>();
+            foreach (var (console, def) in ControllerDefinitions.AllControllers)
+                foreach (var row in def.Buttons)
+                {
+                    uint id = Services.LibretroInput.GetButtonId(row.Name, console);
+                    if (id >= 16) continue;   // analog directions are read through RETRO_DEVICE_ANALOG
+                    var cfg = new InputConfiguration { ConsoleName = console, ControllerDeviceId = "Virtual Row Pad#0" };
+                    cfg.ControllerMappings.Add(new ButtonMapping { ButtonName = row.Name, InputIdentifier = PadButton.ToString() });
+                    input.LoadConfiguration(console, key => key == console + "_P1" ? cfg : new InputConfiguration { ConsoleName = console });
+
+                    bool before = input.GetInputState(0, SdlInput.RETRO_DEVICE_JOYPAD, 0, id) != 0;
+                    pad.Button(PadButton, true); Pump(input);
+                    bool held = input.GetInputState(0, SdlInput.RETRO_DEVICE_JOYPAD, 0, id) != 0;
+                    pad.Button(PadButton, false); Pump(input);
+                    rows++;
+                    if (before || !held) dead.Add($"{console}/{row.Name}");
+                }
+            Check(rows > 100 && dead.Count == 0,
+                  $"{rows} rows pressed{(dead.Count == 0 ? "" : "; not reaching the core: " + string.Join(", ", dead))}");
         }
 
         // Virtual state changes become visible to readers on the next joystick update; Poll()

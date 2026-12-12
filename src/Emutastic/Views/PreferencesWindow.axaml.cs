@@ -3021,7 +3021,7 @@ public partial class PreferencesWindow : Window
         var nameLabel = new TextBlock { Text = buttonName, Foreground = Brush("TextPrimaryBrush"), FontSize = 12, FontFamily = Font("PrimaryFont"),
             VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
         Grid.SetColumn(nameLabel, 0);
-        if (Services.Triforce.TriforceControls.IsRow(buttonName))
+        if (Services.Triforce.TriforceControls.IsRow(_currentConsole, buttonName))
             ToolTip.SetTip(nameLabel, Services.Triforce.TriforceControls.Help(buttonName));
 
         var boxLabel = new TextBlock { Text = "—", Foreground = Brush("TextMutedBrush"), FontSize = 11,
@@ -3095,7 +3095,7 @@ public partial class PreferencesWindow : Window
         if (id.Contains('+')) return null;
         foreach (var m in _ctrlMappings.Values)
         {
-            if (Services.Triforce.TriforceControls.IsRow(m.ButtonName) || !string.IsNullOrEmpty(m.ChordIdentifier)) continue;
+            if (Services.Triforce.TriforceControls.IsRow(_currentConsole, m.ButtonName) || !string.IsNullOrEmpty(m.ChordIdentifier)) continue;
             if (Services.LibretroInput.GetButtonId(m.ButtonName, _currentConsole) == uint.MaxValue) continue;
             bool same = _isKeyboardMode ? m.Key != Key.None && m.Key.ToString() == id
                                         : m.InputType == Services.InputType.Controller && m.ControllerButtonId.ToString() == id;
@@ -3133,7 +3133,7 @@ public partial class PreferencesWindow : Window
     {
         if (!_isKeyboardMode || _waitingRowIndex < 0 || _chordFirstKey != key) return;
         string row = _ctrlRows[_waitingRowIndex].ButtonName;
-        if (!Services.Triforce.TriforceControls.IsRow(row)) return;
+        if (!Services.Triforce.TriforceControls.IsRow(_currentConsole, row)) return;
         CommitTriforceRow(row, key.ToString(), KeyToDisplayString(key));
     }
 
@@ -3145,7 +3145,7 @@ public partial class PreferencesWindow : Window
         {
             row.Box.Background = Brush("AccentBrush"); row.BoxLabel.Text = "Press…"; row.BoxLabel.Foreground = Brushes.White; return;
         }
-        if (Services.Triforce.TriforceControls.IsRow(row.ButtonName))
+        if (Services.Triforce.TriforceControls.IsRow(_currentConsole, row.ButtonName))
         {
             RefreshTriforceRow(row);
             return;
@@ -3253,7 +3253,7 @@ public partial class PreferencesWindow : Window
 
         // Triforce rows: the first key waits; a second key while it is held makes a combination,
         // letting go of it alone binds it alone (OnControlsKeyUp).
-        if (Services.Triforce.TriforceControls.IsRow(btnName))
+        if (Services.Triforce.TriforceControls.IsRow(_currentConsole, btnName))
         {
             e.Handled = true;
             if (_chordFirstKey == null)
@@ -3295,7 +3295,7 @@ public partial class PreferencesWindow : Window
 
         // Triforce rows: hold one control and press a second for a combination; let go of the
         // first alone to bind it alone.
-        if (Services.Triforce.TriforceControls.IsRow(btnName))
+        if (Services.Triforce.TriforceControls.IsRow(_currentConsole, btnName))
         {
             string name = Services.Triforce.TriforceControls.PadName((int)rawId);
             if (isPressed)
