@@ -47,6 +47,16 @@ namespace Emutastic.Services.ConsoleHandlers
             Trace.WriteLine($"[Xbox 360] profile name \"{name}\": {(set(name) ? "set" : "refused by the core")}");
         }
 
+        // The game data pack's patches (XeniaGameData): the ones the player turned on for this title go where the
+        // core reads patches as the game loads (<saves>/xbox360/patches, under the core's storage folder).
+        public override void ApplyPerGameCoreOptions(string romPath, Dictionary<string, string> coreOptions)
+        {
+            base.ApplyPerGameCoreOptions(romPath, coreOptions);
+            if (Xbox360Content.TitleId(romPath) is not uint titleId || titleId == 0) return;
+            XeniaGameData.PrepareLaunch(titleId,
+                System.IO.Path.Combine(AppPaths.GetFolder("Saves", ConsoleName), "xbox360", "patches"));
+        }
+
         // Read when the game starts: Xenia builds its render targets, texture cache and shaders for one scale and
         // cannot change it while a game runs, so the label says a restart applies it (as the PS2's does).
         // Xenia's GPU work grows with the internal resolution: a 60 fps game can outrun the GPU at 3x.

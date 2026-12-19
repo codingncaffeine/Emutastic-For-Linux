@@ -60,6 +60,28 @@ public partial class PreferencesWindow : Window
         _open.Show(owner);
     }
 
+    /// <summary>Test hook: after <paramref name="waitMs"/>, scrolls the text <paramref name="section"/> into view and
+    /// saves a picture of the window plus its visible text (one line per text block) beside <paramref name="png"/>.</summary>
+    internal static async System.Threading.Tasks.Task TestShotAsync(string section, string png, int waitMs)
+    {
+        await System.Threading.Tasks.Task.Delay(waitMs);
+        var win = _open;
+        if (win == null) return;
+        var target = win.GetVisualDescendants().OfType<TextBlock>().FirstOrDefault(t => t.Text == section);
+        target?.BringIntoView();
+        await System.Threading.Tasks.Task.Delay(500);
+        var size = new PixelSize((int)Math.Max(1, win.Bounds.Width), (int)Math.Max(1, win.Bounds.Height));
+        using (var bitmap = new Avalonia.Media.Imaging.RenderTargetBitmap(size))
+        {
+            bitmap.Render(win);
+            bitmap.Save(png, Avalonia.Media.Imaging.PngBitmapEncoderOptions.Default);
+        }
+        var text = win.GetVisualDescendants().OfType<TextBlock>().Where(t => t.IsEffectivelyVisible && !string.IsNullOrEmpty(t.Text))
+            .Select(t => t.Text!).Concat(win.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible && b.Content is string)
+            .Select(b => $"[{b.Content}{(b.IsEffectivelyEnabled ? "" : " (disabled)")}]"));
+        System.IO.File.WriteAllLines(System.IO.Path.ChangeExtension(png, ".txt"), text.Append("--- done ---"));
+    }
+
     /// <summary>Switch to a nav section by its RadioButton name (e.g. "NavCores").</summary>
     public void SelectPanelNav(string nav)
     {
@@ -2344,6 +2366,69 @@ public partial class PreferencesWindow : Window
     {
         string datsDir = AppPaths.GetDatsFolder();
         try { System.IO.Directory.CreateDirectory(datsDir); } catch { }
+
+        // ── Xbox 360 game data (XeniaGameData): per-game settings, Canary's compatibility list and game patches,
+        // one download beside the Xbox 360 core, updated like a core. ──
+        panel.Children.Add(new TextBlock { Text = "XBOX 360 GAME DATA", Theme = (Avalonia.Styling.ControlTheme?)(this.TryFindResource("PrefLabel", out var tx) ? tx : null), Margin = new Thickness(0, 8, 0, 4) });
+        panel.Children.Add(new Border { Height = 1, Background = Brush("BorderNormalBrush"), Margin = new Thickness(0, 0, 0, 8) });
+        {
+            static string Summary() => Services.XeniaGameData.IsInstalled
+                ? $"Installed: {Services.XeniaGameData.CompatibilityCount} games in the compatibility list, patches for {Services.XeniaGameData.PatchTitleCount} games, settings for {Services.XeniaGameData.SettingsCount}"
+                : "Not installed (about 2 MB). Xenia's compatibility list, game patches such as 60 fps unlocks (turned on per game: right-click a game, Patches), and settings some games need to run right.";
+            bool installed = Services.XeniaGameData.IsInstalled;
+            var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto"), Margin = new Thickness(0, 0, 0, 16) };
+            var info = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            info.Children.Add(new TextBlock { Text = "Xenia for Emutastic game data", FontSize = 12, FontFamily = Font("PrimaryFont"), Foreground = Brush("TextPrimaryBrush") });
+            var status = new TextBlock { FontSize = 10, FontFamily = Font("PrimaryFont"), TextWrapping = TextWrapping.Wrap,
+                Text = installed ? "Installed" : Summary(),
+                Foreground = new SolidColorBrush(Color.Parse(installed ? "#30D158" : "#888888")) };
+            info.Children.Add(status);
+            Grid.SetColumn(info, 0);
+            var bar = new ProgressBar { Height = 3, Width = 80, Minimum = 0, Maximum = 100, IsVisible = false, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) };
+            Grid.SetColumn(bar, 1);
+            var btn = new Button { Content = installed ? "Up to date" : "Download", IsEnabled = !installed, Theme = (Avalonia.Styling.ControlTheme?)(this.TryFindResource("PrefSecondaryBtn", out var txb) ? txb : null), Padding = new Thickness(10, 4), FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
+            Grid.SetColumn(btn, 2);
+            if (installed)
+                _ = Task.Run(async () =>
+                {
+                    string summary = Summary();   // reads the pack: off the UI thread
+                    Avalonia.Threading.Dispatcher.UIThread.Post(() => status.Text = summary);
+                    bool? update = await Services.XeniaGameData.UpdateCheckAsync();
+                    Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+                    {
+                        // Offline: the button downloads again, which says why it cannot if it still cannot.
+                        btn.Content = update switch { true => "Update", false => "Up to date", null => "Check again" };
+                        btn.IsEnabled = update != false;
+                        if (update == true) status.Text = summary + ". An update is available.";
+                        else if (update == null) status.Text = summary + ". Could not check for updates (no connection).";
+                    });
+                });
+            btn.Click += async (_, _) =>
+            {
+                btn.IsEnabled = false; bar.IsVisible = true; bar.Value = 0;
+                status.Foreground = Brush("TextMutedBrush");
+                try
+                {
+                    string summary = await Task.Run(async () =>
+                    {
+                        await Services.XeniaGameData.InstallAsync((pct, msg) =>
+                            Avalonia.Threading.Dispatcher.UIThread.Post(() => { bar.Value = pct; status.Text = msg; }));
+                        return Summary();
+                    });
+                    status.Text = summary;
+                    status.Foreground = new SolidColorBrush(Color.Parse("#30D158"));
+                    btn.Content = "Up to date";
+                }
+                catch (Exception ex)
+                {
+                    status.Text = $"Failed: {ex.Message}"; status.Foreground = Brush("AccentBrush");
+                    btn.IsEnabled = true;
+                }
+                finally { bar.IsVisible = false; }
+            };
+            row.Children.Add(info); row.Children.Add(bar); row.Children.Add(btn);
+            panel.Children.Add(row);
+        }
 
         // ── Cheats database (libretro cheats.zip) ──
         panel.Children.Add(new TextBlock { Text = "CHEATS DATABASE", Theme = (Avalonia.Styling.ControlTheme?)(this.TryFindResource("PrefLabel", out var tc) ? tc : null), Margin = new Thickness(0, 8, 0, 4) });

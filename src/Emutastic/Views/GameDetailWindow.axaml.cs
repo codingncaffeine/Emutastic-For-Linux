@@ -55,6 +55,26 @@ public partial class GameDetailWindow : Window
         SetupAnimateIn();
         _ = LoadSnapAsync();
         _ = LoadRetroAchievementsAsync();
+        _ = LoadXeniaCompatibilityAsync();
+    }
+
+    // Xbox 360: the game's state in Xenia's compatibility list (the game data pack), read off the UI thread.
+    private async Task LoadXeniaCompatibilityAsync()
+    {
+        if (!string.Equals(_game.Console, Services.Xbox360Profile.ConsoleName, StringComparison.OrdinalIgnoreCase) ||
+            !Services.XeniaGameData.IsInstalled) return;
+        string rom = _game.RomPath ?? "";
+        var entry = await Task.Run(() =>
+        {
+            try { return Services.Xbox360Content.TitleId(rom) is uint id ? Services.XeniaGameData.CompatibilityFor(id) : null; }
+            catch { return null; }
+        });
+        if (_closed || entry == null) return;
+        this.FindControl<TextBlock>("GameCompat")!.Text = $"Xenia: {entry.State}";
+        var pill = this.FindControl<Border>("CompatPill")!;
+        ToolTip.SetTip(pill, "The game's state in Xenia's compatibility list: Playable (to the end), Gameplay " +
+                             "(with problems), Loads (not to gameplay) or Unplayable.");
+        pill.IsVisible = true;
     }
 
     protected override void OnClosed(EventArgs e)

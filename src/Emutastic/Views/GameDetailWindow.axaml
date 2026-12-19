@@ -114,6 +114,11 @@
                                     <TextBlock Name="GameGenre" FontFamily="{DynamicResource PrimaryFont}"
                                                FontSize="11" Foreground="{DynamicResource TextMutedBrush}"/>
                                 </Border>
+                                <Border Name="CompatPill" Background="{DynamicResource BgTertiaryBrush}"
+                                        CornerRadius="4" Padding="8,3" Margin="0,0,6,6" IsVisible="False">
+                                    <TextBlock Name="GameCompat" FontFamily="{DynamicResource PrimaryFont}"
+                                               FontSize="11" Foreground="{DynamicResource TextMutedBrush}"/>
+                                </Border>
                             </WrapPanel>
 
                             <StackPanel Name="StatsPanel" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top">

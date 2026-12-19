@@ -142,12 +142,14 @@ namespace Emutastic
                         Services.ConsoleHandlers.ConsoleHandlerFactory.Create(c).NoSaveStatesReason == null));
                 Check("refresh scans files with no extension", RomService.GetExtensionsForConsole("Xbox 360").Contains(""));
                 Addons(dir);
+                GameDataChecks(dir);
             }
             finally
             {
                 try { Directory.Delete(dir, recursive: true); } catch { }
             }
 
+            if (Array.IndexOf(args, "--data-install") >= 0) GameDataInstall();
             int ai = Array.IndexOf(args, "--addon-install");
             if (ai >= 0 && ai + 2 < args.Length) AddonInstall(args[ai + 1], args[(ai + 2)..]);
             int ix = Array.IndexOf(args, "--import-xenia");
@@ -378,6 +380,151 @@ namespace Emutastic
         {
             bool isGame = Xbox360Content.IsGame(path, out string? got);
             Check(what, isGame == game && (title == null || got == title), $"game={isGame} title=\"{got}\"");
+        }
+
+        // The game data pack (XeniaGameData) on made-up data: patch files read and rewritten with the player's
+        // choices, the launch writing exactly the chosen patches, the compatibility list read by title ID.
+        private static void GameDataChecks(string dir)
+        {
+            string pack = Path.Combine(dir, "xenia-data");
+            Directory.CreateDirectory(Path.Combine(pack, "patches"));
+            File.WriteAllText(Path.Combine(pack, "sources.json"), "{}");
+            XeniaGameData.RootOverride = pack;
+            XeniaGameData.ChoicesOverride = Path.Combine(dir, "choices.json");
+            try
+            {
+                const uint id = 0xFFFF0001;
+                string patchText = string.Join("\n", new[]
+                {
+                    "title_name = \"Sample Title\"",
+                    "title_id = \"FFFF0001\" # comment",
+                    "hash = \"0123456789ABCDEF\"",
+                    "",
+                    "[[patch]]",
+                    "    name = \"60 FPS\"",
+                    "    desc = \"Unlocks the frame rate. Has a \\\"quoted\\\" word # not a comment\"",
+                    "    author = \"Someone\"",
+                    "    is_enabled = false",
+                    "",
+                    "    [[patch.be32]]",
+                    "        address = 0x82000000",
+                    "        value = 0x60000000",
+                    "",
+                    "[[patch]]",
+                    "    name = \"Skip intro\"",
+                    "    is_enabled = true # on in Xenia",
+                    "    [[patch.be8]]",
+                    "        address = 0x82000004",
+                    "        value = 0x01",
+                    "",
+                    "[[patch]]",
+                    "    name = \"No enable line\"",
+                    "    [[patch.be16]]",
+                    "        address = 0x82000008",
+                    "        value = 0x0001",
+                });
+                File.WriteAllText(Path.Combine(pack, "patches", "FFFF0001 - Sample Title.patch.toml"), patchText);
+                File.WriteAllText(Path.Combine(pack, "patches", "FFFF0002 - Other Title.patch.toml"), "title_name = \"x\"");
+                // A title update's file: the same patch again, and one of its own.
+                File.WriteAllText(Path.Combine(pack, "patches", "FFFF0001 - Sample Title (TU1).patch.toml"), string.Join("\n", new[]
+                {
+                    "title_name = \"Sample Title\"", "title_id = \"FFFF0001\"", "hash = \"FEDCBA9876543210\"",
+                    "[[patch]]", "    name = \"60 FPS\"", "    is_enabled = true",
+                    "    [[patch.be32]]", "        address = 0x82100000", "        value = 0x60000000",
+                    "[[patch]]", "    name = \"Update only\"", "    is_enabled = false",
+                    "    [[patch.be32]]", "        address = 0x82100004", "        value = 0x60000000",
+                }));
+
+                var patches = XeniaGameData.Patches(id);
+                Check("game data: a title's patches are read in order, each name once across its versions' files",
+                    string.Join("|", patches.Select(p => p.Name)) == "60 FPS|Skip intro|No enable line|Update only",
+                    string.Join("|", patches.Select(p => p.Name)));
+                Check("game data: a description with quotes and a # is read whole",
+                    patches.FirstOrDefault()?.Description == "Unlocks the frame rate. Has a \"quoted\" word # not a comment",
+                    patches.FirstOrDefault()?.Description);
+                Check("game data: Xenia's own default is read (on in any version's file)",
+                    patches.Count == 4 && patches[0].OnInXenia && patches[1].OnInXenia && !patches[2].OnInXenia && !patches[3].OnInXenia);
+                Check("game data: another title's patches are not mixed in", XeniaGameData.Patches(0xFFFF0003).Count == 0);
+
+                string core = Path.Combine(dir, "core-patches");
+                Directory.CreateDirectory(core);
+                File.WriteAllText(Path.Combine(core, "FFFF0002 - Other Title.patch.toml"), "kept");
+                XeniaGameData.PrepareLaunch(id, core);
+                Check("game data: nothing chosen, no patch file for the core",
+                    !Directory.EnumerateFiles(core, "FFFF0001*").Any());
+
+                XeniaGameData.SetChosen(id, new[] { "60 FPS", "No enable line" });
+                Check("game data: choices are kept", XeniaGameData.Chosen(id).SetEquals(new[] { "60 FPS", "No enable line" }));
+                XeniaGameData.PrepareLaunch(id, core);
+                string written = Path.Combine(core, "FFFF0001 - Sample Title.patch.toml");
+                string[] lines = File.Exists(written) ? File.ReadAllLines(written) : Array.Empty<string>();
+                var reread = File.Exists(written) ? ReadWritten(lines) : "";
+                Check("game data: the chosen patches are on for the core, the others off (Xenia's default overridden)",
+                    reread == "60 FPS=True|Skip intro=False|No enable line=True", reread);
+                string tu = Path.Combine(core, "FFFF0001 - Sample Title (TU1).patch.toml");
+                string tuState = File.Exists(tu) ? string.Join("|", File.ReadAllLines(tu).Where(l => l.Contains("is_enabled")).Select(l => l.Trim())) : "missing";
+                Check("game data: every version's file carries the choices",
+                    tuState == "is_enabled = true|is_enabled = false", tuState);
+                Check("game data: the patch data is unchanged",
+                    lines.Count(l => l.Contains("address =")) == 3 && lines.Contains("        value = 0x60000000"));
+                Check("game data: other titles' files in the core's folder are left alone",
+                    File.ReadAllText(Path.Combine(core, "FFFF0002 - Other Title.patch.toml")) == "kept");
+
+                XeniaGameData.SetChosen(id, Array.Empty<string>());
+                XeniaGameData.PrepareLaunch(id, core);
+                Check("game data: turning all off removes the title's files", !File.Exists(written) && !File.Exists(tu));
+
+                File.WriteAllText(Path.Combine(pack, "compatibility.json"),
+                    "[{\"id\":\"FFFF0001\",\"title\":\"Sample Title\",\"state\":\"Gameplay\",\"url\":\"https://example.invalid/1\"}," +
+                    "{\"id\":\"nothex\",\"state\":\"Playable\"},{\"title\":\"no id\"}]");
+                XeniaGameData.ForgetCompatibility();
+                Check("game data: compatibility by title ID", XeniaGameData.CompatibilityFor(id)?.State == "Gameplay");
+                Check("game data: malformed list entries are skipped", XeniaGameData.CompatibilityCount == 1);
+            }
+            finally
+            {
+                XeniaGameData.RootOverride = null;
+                XeniaGameData.ChoicesOverride = null;
+                XeniaGameData.ForgetCompatibility();
+            }
+
+            static string ReadWritten(string[] lines)
+            {
+                string tmp = Path.Combine(Path.GetTempPath(), $"emutastic-patchcheck-{Environment.ProcessId}");
+                Directory.CreateDirectory(Path.Combine(tmp, "patches"));
+                File.WriteAllLines(Path.Combine(tmp, "patches", "FFFF0001 - Sample Title.patch.toml"), lines);
+                string? root = XeniaGameData.RootOverride;
+                XeniaGameData.RootOverride = tmp;
+                try { return string.Join("|", XeniaGameData.Patches(0xFFFF0001).Select(p => $"{p.Name}={p.OnInXenia}")); }
+                finally { XeniaGameData.RootOverride = root; try { Directory.Delete(tmp, true); } catch { } }
+            }
+        }
+
+        // `--selftest-xbox360 --data-install`: the real download of the game data pack into this profile's System
+        // folder (needs the network; use --portable in a test copy).
+        private static void GameDataInstall()
+        {
+            try
+            {
+                var installed = XeniaGameData.InstallAsync((pct, msg) => Console.WriteLine($"  {pct,3}% {msg}")).GetAwaiter().GetResult();
+                Check("game data: installed", XeniaGameData.IsInstalled, XeniaGameData.Root);
+                Check("game data: the compatibility list has games", XeniaGameData.CompatibilityCount > 500, $"{XeniaGameData.CompatibilityCount}");
+                Check("game data: patch files are there", XeniaGameData.PatchTitleCount > 100, $"{XeniaGameData.PatchTitleCount}");
+                Console.WriteLine($"  sources: settings {installed.Settings ?? "(none published)"}, list {installed.Compatibility}, patches {installed.Patches}");
+                Console.WriteLine($"  settings files: {XeniaGameData.SettingsCount}");
+                Check("game data: up to date right after installing", !XeniaGameData.UpdateAvailableAsync().GetAwaiter().GetResult());
+                // Every patch file in the pack parses to at least one patch.
+                int empty = 0, total = 0;
+                foreach (var f in Directory.EnumerateFiles(Path.Combine(XeniaGameData.Root, "patches")))
+                {
+                    total++;
+                    string name = Path.GetFileName(f);
+                    if (uint.TryParse(name[..8], System.Globalization.NumberStyles.HexNumber, null, out uint tid) &&
+                        XeniaGameData.Patches(tid).Count == 0) { empty++; Console.WriteLine($"  no patches read from {name}"); }
+                }
+                Check("game data: every patch file reads", empty == 0, $"{empty} of {total} empty");
+            }
+            catch (Exception ex) { Check("game data: install", false, ex.Message); }
         }
 
         private static void Check(string what, bool ok, string? detail = null)

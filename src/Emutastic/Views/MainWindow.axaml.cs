@@ -1008,12 +1008,19 @@ public partial class MainWindow : Window
             {
                 var updates = await new Services.CoreDownloadService()
                     .CheckAllForUpdatesAsync(AppPaths.GetCoresFolder());
-                if (updates.Count > 0)
+                // The Xbox 360 game data pack is offered the same way (Cores / Extras page).
+                bool gameData = await Services.XeniaGameData.UpdateAvailableAsync();
+                if (updates.Count > 0 || gameData)
                 {
                     _coreUpdatesNotified = true;   // banner click → Preferences → Cores
-                    Dispatcher.UIThread.Post(() => _vm?.SetStatus(updates.Count == 1
-                        ? "1 core update available — Preferences → Cores"
-                        : $"{updates.Count} core updates available — Preferences → Cores", 20_000));
+                    string text = updates.Count switch
+                    {
+                        0 => "Xbox 360 game data update available — Preferences → Cores",
+                        1 => "1 core update available — Preferences → Cores",
+                        _ => $"{updates.Count} core updates available — Preferences → Cores",
+                    };
+                    if (updates.Count > 0 && gameData) text = text.Replace(" available", " and an Xbox 360 game data update available");
+                    Dispatcher.UIThread.Post(() => _vm?.SetStatus(text, 20_000));
                 }
             }
             catch (Exception ex) { System.Diagnostics.Trace.WriteLine($"[CoreUpdateCheck] {ex.Message}"); }
@@ -1133,6 +1140,23 @@ public partial class MainWindow : Window
                 if (Environment.GetEnvironmentVariable("EMUTASTIC_TEST_ADDONS") is { Length: > 0 } addonsTitle
                     && _db!.GetAllGames().FirstOrDefault(g => g.Title?.Contains(addonsTitle, StringComparison.OrdinalIgnoreCase) == true) is Game addonsGame)
                     RunGuarded(() => TestAddonsAsync(addonsGame));
+                // Test hook: EMUTASTIC_TEST_PREFS=<nav name, e.g. NavCores> opens Preferences there, scrolls to the
+                // text EMUTASTIC_TEST_PREFS_SECTION and saves a picture and the visible text to
+                // EMUTASTIC_TEST_PREFS_SHOT (png; .txt beside it) after EMUTASTIC_TEST_PREFS_WAIT ms (default 8000).
+                if (Environment.GetEnvironmentVariable("EMUTASTIC_TEST_PREFS") is { Length: > 0 } prefsNav)
+                {
+                    PreferencesWindow.OpenOrFocus(this, panel: prefsNav);
+                    string shot = Environment.GetEnvironmentVariable("EMUTASTIC_TEST_PREFS_SHOT") ?? "prefs.png";
+                    string section = Environment.GetEnvironmentVariable("EMUTASTIC_TEST_PREFS_SECTION") ?? "";
+                    int wait = int.TryParse(Environment.GetEnvironmentVariable("EMUTASTIC_TEST_PREFS_WAIT"), out int w) ? w : 8000;
+                    RunGuarded(() => PreferencesWindow.TestShotAsync(section, shot, wait));
+                }
+                // Test hook: EMUTASTIC_TEST_PATCHES=<title> opens that game's Patches window, turns on the '|'-separated
+                // patch names in EMUTASTIC_TEST_PATCHES_ON as the player would, and writes what the window shows to
+                // EMUTASTIC_TEST_PATCHES_REPORT (with a picture of the window beside it).
+                if (Environment.GetEnvironmentVariable("EMUTASTIC_TEST_PATCHES") is { Length: > 0 } patchesTitle
+                    && _db!.GetAllGames().FirstOrDefault(g => g.Title?.Contains(patchesTitle, StringComparison.OrdinalIgnoreCase) == true) is Game patchesGame)
+                    RunGuarded(() => TestPatchesAsync(patchesGame));
             });
         });
     }
@@ -1550,6 +1574,36 @@ public partial class MainWindow : Window
         }
         catch (Exception ex) { lines.Add("picture: " + ex.Message); }
         File.WriteAllLines(report, lines);
+        lines.Add("--- done ---");
+        File.WriteAllLines(report, lines);
+    }
+
+    private async Task TestPatchesAsync(Game game)
+    {
+        string report = Environment.GetEnvironmentVariable("EMUTASTIC_TEST_PATCHES_REPORT") ?? "patches-report.txt";
+        var lines = new List<string>();
+        var win = new Xbox360PatchesWindow(game, AddonStatus);
+        win.Show(this);
+        await win.FirstLoad;
+        lines.Add("--- opened ---");
+        lines.Add(win.Describe());
+        if (Environment.GetEnvironmentVariable("EMUTASTIC_TEST_PATCHES_ON") is { Length: > 0 } on)
+        {
+            foreach (string name in on.Split('|')) win.TestChoose(name, true);
+            lines.Add("--- after turning on ---");
+            lines.Add(win.Describe());
+        }
+        lines.Add("--- status bar ---");
+        lines.Add(_vm?.NotificationText ?? "");
+        await Task.Delay(300);
+        try
+        {
+            var size = new PixelSize((int)Math.Max(1, win.Bounds.Width), (int)Math.Max(1, win.Bounds.Height));
+            using var bitmap = new Avalonia.Media.Imaging.RenderTargetBitmap(size);
+            bitmap.Render(win);
+            bitmap.Save(Path.ChangeExtension(report, ".png"), Avalonia.Media.Imaging.PngBitmapEncoderOptions.Default);
+        }
+        catch (Exception ex) { lines.Add("picture: " + ex.Message); }
         lines.Add("--- done ---");
         File.WriteAllLines(report, lines);
     }
@@ -2008,6 +2062,10 @@ public partial class MainWindow : Window
         if (string.Equals(game.Console, Services.Xbox360Profile.ConsoleName, StringComparison.OrdinalIgnoreCase))
             items.Add(MenuAction("📦  Add-ons…", () => RunGuarded(() =>
                 new Xbox360AddonsWindow(game, _coreManager?.GetCorePathForGame(game) ?? "", AddonStatus).ShowDialog(this))));
+        // Xbox 360: the game data pack's patches and compatibility state for this game.
+        if (string.Equals(game.Console, Services.Xbox360Profile.ConsoleName, StringComparison.OrdinalIgnoreCase))
+            items.Add(MenuAction("🩹  Patches…", () => RunGuarded(() =>
+                new Xbox360PatchesWindow(game, AddonStatus).ShowDialog(this))));
 
         // ── Play Save State submenu (first 10, newest first — matches upstream) ──
         var saveStateItem = new MenuItem { Header = "⏱  Play Save State" };
