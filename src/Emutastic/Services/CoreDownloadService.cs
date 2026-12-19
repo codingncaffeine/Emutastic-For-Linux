@@ -92,6 +92,11 @@ namespace Emutastic.Services
             new() { FileName = "midway_verdant_libretro.so",   DisplayName = "Midway Verdant",        Systems = ["Xbox"],                              Recommended = true,
                     ZipUrl = "https://github.com/codingncaffeine/Midway-Verdant/releases/latest/download/midway_verdant_libretro-linux-x86_64.zip" },
 
+            // Xbox 360: Xenia for Emutastic, our core built on Xenia Canary (the codingncaffeine/xenia fork, branch
+            // emutastic). Not on the buildbot: the fork's newest published release.
+            new() { FileName = "xenia_emutastic_libretro.so",  DisplayName = "Xenia for Emutastic",   Systems = ["Xbox 360"],                          Recommended = true,
+                    ZipUrl = "https://github.com/codingncaffeine/xenia/releases/latest/download/xenia_emutastic_libretro-linux-x86_64.zip" },
+
             // Commodore 64: Kernal64, our own C64 core. Not on the buildbot: its releases on GitHub (the newest published one).
             new() { FileName = "kernal64_libretro.so",         DisplayName = "Kernal64",              Systems = ["C64"],                               Recommended = true,
                     ZipUrl = "https://github.com/codingncaffeine/Kernal64/releases/latest/download/kernal64_libretro-linux-x86_64.zip" },
