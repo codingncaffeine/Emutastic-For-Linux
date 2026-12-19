@@ -1223,6 +1223,13 @@ namespace Emutastic.Services
                 await _hashSemaphore.WaitAsync();
                 try
                 {
+                // A bulk import inserts games back to back; a background write can lose every lock race for longer
+                // than the busy timeout ("database is locked"). Wait and run again: the hash is cached and downloaded
+                // artwork is found on disk, so a rerun repeats only the database work.
+                for (int attempt = 1; ; attempt++)
+                {
+                try
+                {
                 string hash = RomService.HashRom(romPath);
                 game.RomHash = hash;
                 _db.UpdateHash(game.Id, hash);
@@ -1335,6 +1342,21 @@ namespace Emutastic.Services
                     int pct   = (int)((done / (double)total) * 100);
                     StatusChanged?.Invoke($"Artwork — {pct}%  ({done} of {total})  {game.Title}");
                 }
+                break;
+                }
+                catch (Microsoft.Data.Sqlite.SqliteException ex) when (ex.SqliteErrorCode == 5 && attempt <= 40)
+                {
+                    // Up to about ten minutes: a large import keeps the database busy for as long as it runs.
+                    int waitSeconds = Math.Min(15, 1 << attempt);
+                    ImportLog($"[{System.IO.Path.GetFileName(romPath)}] database busy, trying again in {waitSeconds} s");
+                    await Task.Delay(TimeSpan.FromSeconds(waitSeconds));
+                }
+                }
+                }
+                catch (Exception ex)
+                {
+                    // A failure here used to end the task silently: no hash, no artwork, nothing in the log.
+                    ImportLog($"[{System.IO.Path.GetFileName(romPath)}] hash/artwork FAILED: {ex}");
                 }
                 finally { _hashSemaphore.Release(); }
             });
