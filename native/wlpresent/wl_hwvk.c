@@ -103,6 +103,10 @@ typedef struct {
     void *rb_map;
     VkCommandBuffer rb_cb;
     VkFence rb_fence;
+    // scaled read-back (recorder): the frame blitted down to this RGBA image first
+    VkImage rb_img;
+    VkDeviceMemory rb_img_mem;
+    int rb_img_w, rb_img_h;
     // GL entry points and state (present thread)
     int gl_checked, gl_ok;
     int shown;                      // the slot the window shows (-1: none yet)
@@ -464,6 +468,35 @@ int wlvk_frame(void *h, int w, int hh) {
     return 1;
 }
 
+static int ensure_rb_buf(wlvk *v, VkDeviceSize bytes) {
+    if (v->rb_size < bytes) {
+        if (v->rb_map) v->vkUnmapMemory(v->dev, v->rb_mem);
+        if (v->rb_buf) v->vkDestroyBuffer(v->dev, v->rb_buf, NULL);
+        if (v->rb_mem) v->vkFreeMemory(v->dev, v->rb_mem, NULL);
+        v->rb_map = NULL;
+        v->rb_buf = VK_NULL_HANDLE;
+        v->rb_mem = VK_NULL_HANDLE;
+        v->rb_size = 0;
+        VkBufferCreateInfo bci = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, NULL, 0, bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, VK_SHARING_MODE_EXCLUSIVE};
+        if (v->vkCreateBuffer(v->dev, &bci, NULL, &v->rb_buf) != VK_SUCCESS) { v->rb_buf = VK_NULL_HANDLE; return 0; }
+        VkMemoryRequirements req;
+        v->vkGetBufferMemoryRequirements(v->dev, v->rb_buf, &req);
+        uint32_t type = memory_type(v, req.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT);
+        if (type == UINT32_MAX) type = memory_type(v, req.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+        VkMemoryAllocateInfo mai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, NULL, req.size, type};
+        if (type == UINT32_MAX || v->vkAllocateMemory(v->dev, &mai, NULL, &v->rb_mem) != VK_SUCCESS) {
+            v->vkDestroyBuffer(v->dev, v->rb_buf, NULL);
+            v->rb_buf = VK_NULL_HANDLE;
+            v->rb_mem = VK_NULL_HANDLE;
+            return 0;
+        }
+        v->vkBindBufferMemory(v->dev, v->rb_buf, v->rb_mem, 0);
+        v->vkMapMemory(v->dev, v->rb_mem, 0, VK_WHOLE_SIZE, 0, &v->rb_map);
+        v->rb_size = bytes;
+    }
+    return 1;
+}
+
 // The newest frame to the CPU as XRGB8888 rows (B, G, R, x): for a window GL cannot share with (another GPU, no
 // import extension) and for the recorder. Waits for the frame. Returns 1 with *w/*h set.
 int wlvk_readback(void *h, void *xrgb, int max_bytes, int *w, int *hh) {
@@ -473,23 +506,7 @@ int wlvk_readback(void *h, void *xrgb, int max_bytes, int *w, int *hh) {
     int fw = *w, fh = *hh;
     VkDeviceSize bytes = (VkDeviceSize)fw * fh * 4;
     if (fw <= 0 || fh <= 0 || bytes > (VkDeviceSize)max_bytes) return 0;
-    if (v->rb_size < bytes) {
-        if (v->rb_map) v->vkUnmapMemory(v->dev, v->rb_mem);
-        if (v->rb_buf) v->vkDestroyBuffer(v->dev, v->rb_buf, NULL);
-        if (v->rb_mem) v->vkFreeMemory(v->dev, v->rb_mem, NULL);
-        v->rb_map = NULL;
-        VkBufferCreateInfo bci = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, NULL, 0, bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, VK_SHARING_MODE_EXCLUSIVE};
-        if (v->vkCreateBuffer(v->dev, &bci, NULL, &v->rb_buf) != VK_SUCCESS) return 0;
-        VkMemoryRequirements req;
-        v->vkGetBufferMemoryRequirements(v->dev, v->rb_buf, &req);
-        uint32_t type = memory_type(v, req.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT);
-        if (type == UINT32_MAX) type = memory_type(v, req.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-        VkMemoryAllocateInfo mai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, NULL, req.size, type};
-        if (type == UINT32_MAX || v->vkAllocateMemory(v->dev, &mai, NULL, &v->rb_mem) != VK_SUCCESS) return 0;
-        v->vkBindBufferMemory(v->dev, v->rb_buf, v->rb_mem, 0);
-        v->vkMapMemory(v->dev, v->rb_mem, 0, VK_WHOLE_SIZE, 0, &v->rb_map);
-        v->rb_size = bytes;
-    }
+    if (!ensure_rb_buf(v, bytes)) return 0;
     VkCommandBufferBeginInfo bi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, NULL, VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
     v->vkBeginCommandBuffer(v->rb_cb, &bi);
     VkMemoryBarrier mb = {VK_STRUCTURE_TYPE_MEMORY_BARRIER, NULL, VK_ACCESS_MEMORY_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT};
@@ -532,6 +549,115 @@ int wlvk_readback(void *h, void *xrgb, int max_bytes, int *w, int *hh) {
     return 1;
 }
 
+// The frame shrunk on the GPU to dst_w x dst_h (a linear blit into an RGBA image), then to the CPU as XRGB8888
+// rows: the recorder of a large picture reads a quarter of the bytes and converts a quarter of the pixels.
+int wlvk_readback_scaled(void *h, void *xrgb, int max_bytes, int src_w, int src_h, int dst_w, int dst_h) {
+    wlvk *v = h;
+    if (!v || !v->handed || src_w <= 0 || src_h <= 0 || dst_w <= 0 || dst_h <= 0) return 0;
+    if (dst_w == src_w && dst_h == src_h) return wlvk_readback(h, xrgb, max_bytes, &src_w, &src_h);
+    VkDeviceSize bytes = (VkDeviceSize)dst_w * dst_h * 4;
+    if (bytes > (VkDeviceSize)max_bytes || !ensure_rb_buf(v, bytes)) return 0;
+    if (v->rb_img && (v->rb_img_w != dst_w || v->rb_img_h != dst_h)) {
+        v->vkDestroyImage(v->dev, v->rb_img, NULL);
+        v->vkFreeMemory(v->dev, v->rb_img_mem, NULL);
+        v->rb_img = VK_NULL_HANDLE;
+        v->rb_img_mem = VK_NULL_HANDLE;
+    }
+    if (!v->rb_img) {
+        VkImageCreateInfo ici = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+        ici.imageType = VK_IMAGE_TYPE_2D;
+        ici.format = VK_FORMAT_R8G8B8A8_UNORM;
+        ici.extent.width = (uint32_t)dst_w;
+        ici.extent.height = (uint32_t)dst_h;
+        ici.extent.depth = 1;
+        ici.mipLevels = 1;
+        ici.arrayLayers = 1;
+        ici.samples = VK_SAMPLE_COUNT_1_BIT;
+        ici.tiling = VK_IMAGE_TILING_OPTIMAL;
+        ici.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+        ici.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        if (v->vkCreateImage(v->dev, &ici, NULL, &v->rb_img) != VK_SUCCESS) { v->rb_img = VK_NULL_HANDLE; return 0; }
+        VkMemoryRequirements req;
+        v->vkGetImageMemoryRequirements(v->dev, v->rb_img, &req);
+        VkMemoryAllocateInfo mai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, NULL, req.size,
+                                    memory_type(v, req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)};
+        if (mai.memoryTypeIndex == UINT32_MAX || v->vkAllocateMemory(v->dev, &mai, NULL, &v->rb_img_mem) != VK_SUCCESS) {
+            v->vkDestroyImage(v->dev, v->rb_img, NULL);
+            v->rb_img = VK_NULL_HANDLE;
+            return 0;
+        }
+        v->vkBindImageMemory(v->dev, v->rb_img, v->rb_img_mem, 0);
+        v->rb_img_w = dst_w;
+        v->rb_img_h = dst_h;
+    }
+    VkCommandBufferBeginInfo bi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, NULL, VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
+    v->vkBeginCommandBuffer(v->rb_cb, &bi);
+    VkImageMemoryBarrier b[2];
+    memset(b, 0, sizeof b);
+    b[0].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+    b[0].srcAccessMask = 0;
+    b[0].dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    b[0].oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    b[0].newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    b[0].srcQueueFamilyIndex = b[0].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    b[0].image = v->rb_img;
+    b[0].subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    b[0].subresourceRange.levelCount = 1;
+    b[0].subresourceRange.layerCount = 1;
+    // The core's image (GENERAL, written by its copy).
+    b[1] = b[0];
+    b[1].srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+    b[1].dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+    b[1].oldLayout = VK_IMAGE_LAYOUT_GENERAL;
+    b[1].newLayout = VK_IMAGE_LAYOUT_GENERAL;
+    b[1].image = v->handed;
+    v->vkCmdPipelineBarrier(v->rb_cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, NULL, 0, NULL, 2, b);
+    VkImageBlit blit;
+    memset(&blit, 0, sizeof blit);
+    blit.srcSubresource.aspectMask = blit.dstSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    blit.srcSubresource.layerCount = blit.dstSubresource.layerCount = 1;
+    blit.srcOffsets[1].x = src_w;
+    blit.srcOffsets[1].y = src_h;
+    blit.srcOffsets[1].z = 1;
+    blit.dstOffsets[1].x = dst_w;
+    blit.dstOffsets[1].y = dst_h;
+    blit.dstOffsets[1].z = 1;
+    v->vkCmdBlitImage(v->rb_cb, v->handed, VK_IMAGE_LAYOUT_GENERAL, v->rb_img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit, VK_FILTER_LINEAR);
+    VkImageMemoryBarrier toSrc = b[0];
+    toSrc.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    toSrc.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+    toSrc.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    toSrc.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+    v->vkCmdPipelineBarrier(v->rb_cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, NULL, 0, NULL, 1, &toSrc);
+    VkBufferImageCopy r;
+    memset(&r, 0, sizeof r);
+    r.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    r.imageSubresource.layerCount = 1;
+    r.imageExtent.width = (uint32_t)dst_w;
+    r.imageExtent.height = (uint32_t)dst_h;
+    r.imageExtent.depth = 1;
+    v->vkCmdCopyImageToBuffer(v->rb_cb, v->rb_img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, v->rb_buf, 1, &r);
+    VkMemoryBarrier hb = {VK_STRUCTURE_TYPE_MEMORY_BARRIER, NULL, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_HOST_READ_BIT};
+    v->vkCmdPipelineBarrier(v->rb_cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &hb, 0, NULL, 0, NULL);
+    v->vkEndCommandBuffer(v->rb_cb);
+    VkSubmitInfo si = {VK_STRUCTURE_TYPE_SUBMIT_INFO};
+    si.commandBufferCount = 1;
+    si.pCommandBuffers = &v->rb_cb;
+    submit(v, &si, v->rb_fence);
+    v->vkWaitForFences(v->dev, 1, &v->rb_fence, VK_TRUE, UINT64_MAX);
+    v->vkResetFences(v->dev, 1, &v->rb_fence);
+    // The blit wrote RGBA whatever the core's format: to the BGRX rows the CPU side takes.
+    const uint8_t *src = v->rb_map;
+    uint8_t *d = xrgb;
+    for (VkDeviceSize i = 0; i < bytes; i += 4) {
+        d[i] = src[i + 2];
+        d[i + 1] = src[i + 1];
+        d[i + 2] = src[i];
+        d[i + 3] = src[i + 3];
+    }
+    return 1;
+}
+
 // After the core's context_destroy: everything of ours goes, then the device (when we made it) and the instance.
 void wlvk_destroy(void *h) {
     wlvk *v = h;
@@ -550,6 +676,8 @@ void wlvk_destroy(void *h) {
     if (v->rb_map) v->vkUnmapMemory(v->dev, v->rb_mem);
     if (v->rb_buf) v->vkDestroyBuffer(v->dev, v->rb_buf, NULL);
     if (v->rb_mem) v->vkFreeMemory(v->dev, v->rb_mem, NULL);
+    if (v->rb_img) v->vkDestroyImage(v->dev, v->rb_img, NULL);
+    if (v->rb_img_mem) v->vkFreeMemory(v->dev, v->rb_img_mem, NULL);
     v->vkDestroyFence(v->dev, v->rb_fence, NULL);
     v->vkDestroyCommandPool(v->dev, v->pool, NULL);
     if (v->neg && v->neg->destroy_device) v->neg->destroy_device();

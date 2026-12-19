@@ -3085,6 +3085,8 @@ namespace Emutastic.Emulator
             }
             int w, h;
             lock (_frameLock) { w = _frameW; h = _frameH; }
+            // A Vulkan core's picture shown from the GPU is recorded shrunk there (see the frame path).
+            if (_vk != IntPtr.Zero && _vkGpuPresent) (w, h) = Services.RecordingService.InputSize(w, h);
             string safeTitle = FileNameHelper.SanitizeFileName(SaveGameTitle.Length > 0 ? SaveGameTitle : "game");
             string outDir = Path.Combine(AppPaths.GetFolder("Recordings", FileNameHelper.SanitizeFileName(_handler.ConsoleName)), safeTitle);
             string outputPath = Path.Combine(outDir, DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".mp4");
@@ -3859,7 +3861,24 @@ namespace Emutastic.Emulator
                     lock (_frameLock) { _frameW = vw; _frameH = vh; _frameSeq++; }
                     FrameReady?.Invoke();
                 }
-                if (!_vkGpuPresent || _recording != null)
+                if (_vkGpuPresent && _recording is { IsRecording: true } rec)
+                {
+                    // The window shows the frame from the GPU: the recorder gets it shrunk there first (a 4K
+                    // picture would be 33 MB a frame to read back and convert on this thread).
+                    var (rw, rh) = Services.RecordingService.InputSize(vw, vh);
+                    int rbytes = rw * rh * 4;
+                    if (_vkReadBytes < rbytes)
+                    {
+                        if (_vkReadBuf != IntPtr.Zero) Marshal.FreeHGlobal(_vkReadBuf);
+                        _vkReadBuf = Marshal.AllocHGlobal(rbytes);
+                        _vkReadBytes = rbytes;
+                    }
+                    if (Platform.WlVulkan.ReadBackScaled(_vk, _vkReadBuf, _vkReadBytes, vw, vh, rw, rh))
+                        rec.QueueVideoFrame(_vkReadBuf, rbytes);
+                    System.Threading.Interlocked.Increment(ref _frameCountSample);
+                    return;
+                }
+                if (!_vkGpuPresent)
                 {
                     int bytes = vw * vh * 4;
                     if (_vkReadBytes < bytes)

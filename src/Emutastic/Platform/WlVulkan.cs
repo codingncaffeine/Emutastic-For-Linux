@@ -20,6 +20,7 @@ namespace Emutastic.Platform
         [DllImport(LIB)] static extern IntPtr wlvk_interface(IntPtr vk);
         [DllImport(LIB)] static extern int wlvk_frame(IntPtr vk, int w, int hh);
         [DllImport(LIB)] static extern int wlvk_readback(IntPtr vk, IntPtr xrgb, int maxBytes, ref int w, ref int hh);
+        [DllImport(LIB)] static extern int wlvk_readback_scaled(IntPtr vk, IntPtr xrgb, int maxBytes, int srcW, int srcH, int dstW, int dstH);
         [DllImport(LIB)] static extern void wlvk_destroy(IntPtr vk);
 
         /// <summary>Runs the core's negotiation (IntPtr.Zero: none) on a new instance. Emu thread. Zero on failure.</summary>
@@ -34,6 +35,9 @@ namespace Emutastic.Platform
         public static bool Frame(IntPtr vk, int w, int h) => wlvk_frame(vk, w, h) != 0;
         /// <summary>This frame's image to the CPU as XRGB8888 rows into dst (w x h). Emu thread.</summary>
         public static bool ReadBack(IntPtr vk, IntPtr dst, int maxBytes, int w, int h) => wlvk_readback(vk, dst, maxBytes, ref w, ref h) != 0;
+        /// <summary>This frame's image shrunk on the GPU to dstW x dstH, to the CPU as XRGB8888 rows. Emu thread.</summary>
+        public static bool ReadBackScaled(IntPtr vk, IntPtr dst, int maxBytes, int srcW, int srcH, int dstW, int dstH)
+            => wlvk_readback_scaled(vk, dst, maxBytes, srcW, srcH, dstW, dstH) != 0;
         /// <summary>After the core's context_destroy: the device and the instance go.</summary>
         public static void Destroy(IntPtr vk) { if (vk != IntPtr.Zero) wlvk_destroy(vk); }
     }

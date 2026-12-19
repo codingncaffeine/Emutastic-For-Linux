@@ -58,6 +58,12 @@ sealed class Program
         {
             Environment.Exit(Emutastic.Xbox360SelfTest.Run(args[1..].Where(a => a != "--portable").ToArray()));
         }
+        // The recorder driven as a game drives it (live HD encode and raw small encode, timing, sound):
+        // `Emutastic --selftest-recording [--portable]`. Exit 0 = all pass.
+        if (args.Length >= 1 && args[0] == "--selftest-recording")
+        {
+            Environment.Exit(Emutastic.RecordingSelfTest.Run());
+        }
         if (args.Length >= 1 && args[0] == "--selftest-triforce-library")
         {
             Environment.Exit(Emutastic.TriforceSelfTest.RunLibrary(args[1..]));

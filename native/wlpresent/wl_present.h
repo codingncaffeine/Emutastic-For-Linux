@@ -29,6 +29,8 @@ void* wlvk_create(const void* negotiation);
 const void* wlvk_interface(void* vk);
 int wlvk_frame(void* vk, int w, int hh);
 int wlvk_readback(void* vk, void* xrgb, int max_bytes, int* w, int* hh);
+// The same, shrunk on the GPU from src_w x src_h to dst_w x dst_h first (the recorder of a large picture).
+int wlvk_readback_scaled(void* vk, void* xrgb, int max_bytes, int src_w, int src_h, int dst_w, int dst_h);
 void wlvk_destroy(void* vk);
 // Present thread: the newest handed-over frame drawn from GPU memory (1), none yet (0), or -1 when this GL cannot
 // import it (the caller presents wlvk_readback frames instead). wlp_release_vk before the GL context goes.

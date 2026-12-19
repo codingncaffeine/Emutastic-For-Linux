@@ -64,10 +64,36 @@ namespace Emutastic.Services
 
         private const int FramePoolSize = 6;
 
+        /// <summary>
+        /// The size frames are recorded at for a picture of w x h: a picture taller than 1080 lines (a high internal
+        /// resolution) is shrunk to 1080 lines, keeping its shape; anything smaller is recorded as it is.
+        /// </summary>
+        public static (int W, int H) InputSize(int w, int h)
+        {
+            if (h <= 1080 || w <= 0 || h <= 0) return (w, h);
+            int th = 1080;
+            int tw = (int)Math.Round(w * (th / (double)h));
+            return (tw & ~1, th);
+        }
+
+        // Pictures this tall or taller (HD consoles) are encoded live: raw frames of their size would need hundreds of
+        // megabytes a second of disk, and encoding them afterwards took minutes.
+        private const int LiveEncodeMinHeight = 720;
+
         private string _outputPath = "";
         private string _videoRawPath = "", _audioRawPath = "";
         private FileStream? _videoTemp, _audioTemp;
-        private BlockingCollection<(byte[] buf, int len)>? _videoQueue;
+        // Live encoding (HD sources): frames go to this ffmpeg's stdin, the video into <output>.video.mkv.
+        private Process? _liveEncoder;
+        private Stream? _liveInput;
+        private bool _live;
+        private string _liveVideoPath = "";
+        private string _liveTail = "";
+        private Task? _liveErrDrain;
+        // When Stop ran (recording clock ticks): the video is padded to it, so it is as long as the sound.
+        private long _stopTicks;
+        private long _framesRepeated;
+        private BlockingCollection<(byte[] buf, int len, long ticks)>? _videoQueue;
         private BlockingCollection<(byte[] buf, int len, bool rented)>? _audioQueue;
         private Thread? _videoWriter, _audioWriter;
         private ConcurrentBag<byte[]>? _framePool;
@@ -80,6 +106,8 @@ namespace Emutastic.Services
         private long _framesWritten, _framesDropped;
 
         public bool IsRecording { get; private set; }
+        /// <summary>Frames written again to fill a gap (self-test).</summary>
+        public long FramesRepeated => Interlocked.Read(ref _framesRepeated);
         public TimeSpan Elapsed => _elapsed.Elapsed;
 
         /// <summary>The in-flight background encode once Stop() has run. The game-host waits on
@@ -94,6 +122,8 @@ namespace Emutastic.Services
             public double Fps { get; set; }
             public int SampleRate { get; set; }
             public RecordingEncodeSettings Settings { get; set; } = new();
+            /// <summary>Encoded live: the video is in &lt;output&gt;.video.mkv, only the mux is left.</summary>
+            public bool Live { get; set; }
         }
 
         // A VAAPI submission to a broken GPU hangs in the KERNEL — no userspace timeout or
@@ -122,14 +152,24 @@ namespace Emutastic.Services
             if (FindFfmpeg() == null) return "ffmpeg not found — install it (e.g. apt install ffmpeg)";
             if (width <= 0 || height <= 0) return "No frame yet — try again once the game is rendering";
 
+            _live = height >= LiveEncodeMinHeight;
             try
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(outputPath)!);
                 _outputPath = outputPath;
                 _videoRawPath = outputPath + ".video.raw";
                 _audioRawPath = outputPath + ".audio.raw";
-                _videoTemp = new FileStream(_videoRawPath, FileMode.Create, FileAccess.Write, FileShare.None, 4 << 20);
+                _liveVideoPath = outputPath + ".video.mkv";
                 _audioTemp = new FileStream(_audioRawPath, FileMode.Create, FileAccess.Write, FileShare.None, 64 << 10);
+                if (_live)
+                {
+                    string? liveErr = StartLiveEncoder(width, height, fps, settings);
+                    if (liveErr != null) { Cleanup(); return liveErr; }
+                }
+                else
+                {
+                    _videoTemp = new FileStream(_videoRawPath, FileMode.Create, FileAccess.Write, FileShare.None, 4 << 20);
+                }
             }
             catch (Exception ex) { Cleanup(); return $"Could not create recording files: {ex.Message}"; }
 
@@ -139,7 +179,7 @@ namespace Emutastic.Services
             // Sidecar so RecoverInterrupted can finish this encode if we die mid-way. Best-effort.
             try
             {
-                var sc = new RecordingSidecar { Width = width, Height = height, Fps = fps, SampleRate = sampleRate, Settings = settings };
+                var sc = new RecordingSidecar { Width = width, Height = height, Fps = fps, SampleRate = sampleRate, Settings = settings, Live = _live };
                 File.WriteAllText(outputPath + ".meta.json", JsonSerializer.Serialize(sc));
             }
             catch (Exception ex) { RecLog($"sidecar write failed: {ex.Message}"); }
@@ -147,16 +187,16 @@ namespace Emutastic.Services
             _frameBytes = width * height * 4;   // session frames are always tightly-packed BGRA
             _framePool = new ConcurrentBag<byte[]>();
             for (int i = 0; i < FramePoolSize; i++) _framePool.Add(new byte[_frameBytes]);
-            _videoQueue = new BlockingCollection<(byte[], int)>(FramePoolSize);
+            _videoQueue = new BlockingCollection<(byte[], int, long)>(FramePoolSize);
             _audioQueue = new BlockingCollection<(byte[], int, bool)>(500);
-            _framesWritten = 0; _framesDropped = 0;
+            _framesWritten = 0; _framesDropped = 0; _framesRepeated = 0; _stopTicks = 0;
 
             _videoWriter = new Thread(VideoWriterLoop) { IsBackground = true, Name = "RecVideoWriter" };
             _audioWriter = new Thread(AudioWriterLoop) { IsBackground = true, Name = "RecAudioWriter" };
             _videoWriter.Start(); _audioWriter.Start();
             _elapsed.Restart();
             IsRecording = true;
-            RecLog($"started {width}x{height}@{fps:F2} sr={sampleRate} → {outputPath}");
+            RecLog($"started {width}x{height}@{fps:F2} sr={sampleRate}{(_live ? " (live encode)" : "")} → {outputPath}");
             return null;
         }
 
@@ -169,8 +209,22 @@ namespace Emutastic.Services
             if (!IsRecording || q == null || pool == null) return;
             if (length != _frameBytes) { _framesDropped++; return; }   // resolution changed mid-record
             if (!pool.TryTake(out var buf)) { _framesDropped++; return; }  // writers behind — drop
+            long ticks = _elapsed.ElapsedTicks;
             Buffer.BlockCopy(bgra, 0, buf, 0, length);
-            if (!q.TryAdd((buf, length))) { pool.Add(buf); _framesDropped++; }
+            if (!q.TryAdd((buf, length, ticks))) { pool.Add(buf); _framesDropped++; }
+        }
+
+        /// <summary>Emu thread: the same, from unmanaged memory (a GPU read-back).</summary>
+        public void QueueVideoFrame(IntPtr bgra, int length)
+        {
+            var q = _videoQueue;
+            var pool = _framePool;
+            if (!IsRecording || q == null || pool == null || bgra == IntPtr.Zero) return;
+            if (length != _frameBytes) { _framesDropped++; return; }
+            if (!pool.TryTake(out var buf)) { _framesDropped++; return; }
+            long ticks = _elapsed.ElapsedTicks;
+            System.Runtime.InteropServices.Marshal.Copy(bgra, buf, 0, length);
+            if (!q.TryAdd((buf, length, ticks))) { pool.Add(buf); _framesDropped++; }
         }
 
         /// <summary>Audio thread/callback: queue raw S16LE stereo bytes (the core's true rate,
@@ -184,19 +238,122 @@ namespace Emutastic.Services
             if (!q.TryAdd((rented, length, true))) ArrayPool<byte>.Shared.Return(rented);
         }
 
+        /// <summary>
+        /// Frames are placed by the recording clock, not counted: a frame queued at t seconds is frame round(t x fps),
+        /// gaps (a game drawing 30 pictures a second, a dropped frame, a pause) repeat the last frame, and a frame more
+        /// than one slot early (drawn faster than the recording's rate) is dropped. The video then plays at the speed it was played, as long as
+        /// the sound, whatever rate the game draws at.
+        /// </summary>
         private void VideoWriterLoop()
         {
+            Stream output = _live ? _liveInput! : _videoTemp!;
+            byte[]? last = null;
+            int lastLen = 0;
+            long next = 0;
             try
             {
-                foreach (var (buf, len) in _videoQueue!.GetConsumingEnumerable())
+                foreach (var (buf, len, ticks) in _videoQueue!.GetConsumingEnumerable())
                 {
-                    _videoTemp!.Write(buf, 0, len);
+                    long slot = SlotOf(ticks);
+                    // Up to one slot early (timing jitter of a game drawing every frame): the next slot, so a
+                    // frame rate a hair off the recording's does not stutter with a repeat and a drop in turn.
+                    if (slot == next - 1) slot = next;
+                    if (slot < next)
+                    {
+                        _framesDropped++;
+                        _framePool!.Add(buf);
+                        continue;
+                    }
+                    // Up to this frame's slot: the previous frame again (the first frame fills from the start).
+                    byte[] fill = last ?? buf;
+                    int fillLen = last != null ? lastLen : len;
+                    while (next < slot)
+                    {
+                        output.Write(fill, 0, fillLen);
+                        next++;
+                        _framesRepeated++;
+                    }
+                    output.Write(buf, 0, len);
+                    next++;
                     Interlocked.Increment(ref _framesWritten);
-                    _framePool!.Add(buf);
+                    if (last != null) _framePool!.Add(last);
+                    last = buf;
+                    lastLen = len;
+                }
+                // To the moment Stop ran: the last frame holds until then.
+                if (last != null)
+                {
+                    long end = SlotOf(Volatile.Read(ref _stopTicks));
+                    while (next < end)
+                    {
+                        output.Write(last, 0, lastLen);
+                        next++;
+                        _framesRepeated++;
+                    }
                 }
             }
             catch (Exception ex) { RecLog($"video writer ended: {ex.Message}"); }
+            finally { if (last != null) _framePool?.Add(last); }
         }
+
+        private long SlotOf(long ticks) => (long)Math.Round(ticks * _fps / Stopwatch.Frequency);
+
+        /// <summary>The live encoder for an HD source: NVENC when the GPU has it (Auto/NVENC), else x264 fast enough
+        /// for real time. Returns a user-facing error, or null.</summary>
+        private string? StartLiveEncoder(int width, int height, double fps, RecordingEncodeSettings settings)
+        {
+            string ffmpeg = FindFfmpeg() ?? "ffmpeg";
+            bool lossless = settings.Quality.Equals("Lossless", StringComparison.OrdinalIgnoreCase);
+            (int crf, int cq) = settings.Quality switch
+            {
+                "Low" => (23, 28),
+                "Medium" => (20, 24),
+                "Lossless" => (0, 0),
+                _ => (16, 20),   // High
+            };
+            bool wantNvenc = (settings.Encoder.Equals("Auto", StringComparison.OrdinalIgnoreCase)
+                              || settings.Encoder.Equals("NVENC", StringComparison.OrdinalIgnoreCase))
+                             && !lossless && !settings.HighChroma;
+            bool nvencBlocked = wantNvenc && File.Exists(NvencMarkerPath);
+            if (nvencBlocked) RecLog("NVENC blacklisted by an earlier failure — using x264");
+            bool nvenc = wantNvenc && !nvencBlocked && ProbeEncoder(ffmpeg, "h264_nvenc");
+            string pixFmt = lossless ? "yuv444p" : settings.HighChroma ? "yuv422p" : "yuv420p";
+            string codec = nvenc
+                ? $"-c:v h264_nvenc -preset p5 -tune hq -rc vbr -cq {cq} -b:v 0 -pix_fmt yuv420p"
+                : lossless
+                    ? $"-c:v libx264 -preset ultrafast -qp 0 -pix_fmt {pixFmt}"
+                    : $"-c:v libx264 -preset veryfast -crf {crf} -pix_fmt {pixFmt}";
+            string fpsArg = fps.ToString("0.######", System.Globalization.CultureInfo.InvariantCulture);
+            string args = $"-y -hide_banner -loglevel warning -f rawvideo -pixel_format bgra -video_size {width}x{height} " +
+                          $"-framerate {fpsArg} -i - {codec} -an \"{_liveVideoPath}\"";
+            RecLog($"live encode ({(nvenc ? "NVENC" : "x264")}): ffmpeg {args}");
+            try
+            {
+                if (nvenc) { try { File.WriteAllText(NvencMarkerPath, "NVENC encode in flight — if this file survives, the attempt died mid-run.\n"); } catch { } }
+                var psi = new ProcessStartInfo(ffmpeg, args)
+                { RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+                var p = Process.Start(psi)!;
+                try { p.PriorityClass = ProcessPriorityClass.BelowNormal; } catch { }
+                _liveErrDrain = Task.Run(() =>
+                {
+                    string? line;
+                    while ((line = p.StandardError.ReadLine()) != null) _liveTail = line;
+                });
+                _ = Task.Run(() => p.StandardOutput.ReadToEnd());
+                _liveEncoder = p;
+                _liveInput = p.StandardInput.BaseStream;
+                _liveNvenc = nvenc;
+                return null;
+            }
+            catch (Exception ex)
+            {
+                RecLog($"live encoder launch failed: {ex.Message}");
+                return "Could not start the video encoder (ffmpeg)";
+            }
+        }
+
+        private bool _liveNvenc;
+        private static string NvencMarkerPath => Path.Combine(AppPaths.DataRoot, "nvenc-encode-unsafe.marker");
 
         private void AudioWriterLoop()
         {
@@ -216,6 +373,7 @@ namespace Emutastic.Services
         {
             if (!IsRecording) return;
             IsRecording = false;
+            Volatile.Write(ref _stopTicks, _elapsed.ElapsedTicks);
             _elapsed.Stop();
             _videoQueue?.CompleteAdding();
             _audioQueue?.CompleteAdding();
@@ -224,8 +382,67 @@ namespace Emutastic.Services
             try { _videoTemp?.Flush(); _videoTemp?.Dispose(); } catch { }
             try { _audioTemp?.Flush(); _audioTemp?.Dispose(); } catch { }
             _videoTemp = null; _audioTemp = null;
-            RecLog($"stopped after {_elapsed.Elapsed:mm\\:ss} frames={_framesWritten} dropped={_framesDropped}");
-            EncodeTask = Task.Run(EncodeAndMux);
+            RecLog($"stopped after {_elapsed.Elapsed:mm\\:ss} frames={_framesWritten} repeated={_framesRepeated} dropped={_framesDropped}");
+            EncodeTask = Task.Run(_live ? FinishLive : EncodeAndMux);
+        }
+
+        /// <summary>Live encode: end ffmpeg's input, wait for it, then put the sound in (seconds, not minutes).</summary>
+        private void FinishLive()
+        {
+            string? error = null;
+            try
+            {
+                try { _liveInput?.Flush(); _liveInput?.Dispose(); } catch { }
+                var p = _liveEncoder;
+                if (p != null)
+                {
+                    if (!p.WaitForExit(120_000)) { try { p.Kill(true); } catch { } RecLog("live encoder did not finish"); }
+                    _liveErrDrain?.Wait(2000);
+                    bool ok = p.HasExited && p.ExitCode == 0;
+                    if (!ok) RecLog($"live encoder exit={(p.HasExited ? p.ExitCode : -1)}: {_liveTail}");
+                    else if (_liveNvenc) { try { File.Delete(NvencMarkerPath); } catch { } }
+                    p.Dispose();
+                    _liveEncoder = null;
+                }
+                _liveInput = null;
+                error = MuxLive(_outputPath, _liveVideoPath, _audioRawPath, _sampleRate, _settings);
+            }
+            catch (Exception ex) { error = $"Encode failed: {ex.Message}"; RecLog($"FinishLive: {ex}"); }
+            Cleanup();
+            _onComplete?.Invoke(error);
+        }
+
+        /// <summary>The live-encoded video and the raw sound into the final .mp4; the temporary files go.</summary>
+        private static string? MuxLive(string outputPath, string videoPath, string audioRawPath, int sampleRate,
+                                       RecordingEncodeSettings settings)
+        {
+            string? error = null;
+            try
+            {
+                if (!File.Exists(videoPath) || new FileInfo(videoPath).Length == 0) return "Video encode failed (see emulator-host.log)";
+                string ffmpeg = FindFfmpeg() ?? "ffmpeg";
+                string args;
+                if (sampleRate > 0 && File.Exists(audioRawPath) && new FileInfo(audioRawPath).Length > 0)
+                {
+                    int kbps = Math.Clamp(settings.AudioBitrateKbps, 64, 320);
+                    args = $"-y -i \"{videoPath}\" -f s16le -ar {sampleRate} -ac 2 -i \"{audioRawPath}\" " +
+                           $"-map 0:v:0 -map 1:a:0 -c:v copy -c:a aac -b:a {kbps}k -movflags +faststart \"{outputPath}\"";
+                }
+                else
+                {
+                    args = $"-y -i \"{videoPath}\" -c:v copy -movflags +faststart \"{outputPath}\"";
+                }
+                if (!RunFfmpeg(ffmpeg, args, 300_000)) return "Audio mux failed (see emulator-host.log)";
+                RecLog($"saved {outputPath}");
+            }
+            catch (Exception ex) { error = $"Encode failed: {ex.Message}"; RecLog($"MuxLive: {ex}"); }
+            finally
+            {
+                try { File.Delete(videoPath); } catch { }
+                try { File.Delete(audioRawPath); } catch { }
+                try { File.Delete(outputPath + ".meta.json"); } catch { }
+            }
+            return error;
         }
 
         private void EncodeAndMux()
@@ -268,6 +485,23 @@ namespace Emutastic.Services
                             RecLog($"recovery skipped (encode appears active): {outputPath}");
                             continue;
                         }
+                        // A live recording (HD source): only the mux is left. One written to in the last minute is
+                        // still recording in a game.
+                        string liveVideo = outputPath + ".video.mkv";
+                        if (File.Exists(liveVideo))
+                        {
+                            if (DateTime.UtcNow - File.GetLastWriteTimeUtc(liveVideo) < TimeSpan.FromSeconds(60))
+                            {
+                                RecLog($"recovery skipped (live recording appears active): {outputPath}");
+                                continue;
+                            }
+                            var lsc = JsonSerializer.Deserialize<RecordingSidecar>(File.ReadAllText(metaPath));
+                            RecLog($"recovering interrupted live recording: {outputPath}");
+                            string? liveErr = MuxLive(outputPath, liveVideo, audioRaw, lsc?.SampleRate ?? 0,
+                                                      lsc?.Settings ?? new RecordingEncodeSettings());
+                            RecLog(liveErr == null ? $"recovered {outputPath}" : $"recovery failed: {liveErr}");
+                            continue;
+                        }
                         if (!File.Exists(videoRaw) || new FileInfo(videoRaw).Length == 0)
                         {
                             // Nothing salvageable — clear the leftovers.
@@ -278,6 +512,7 @@ namespace Emutastic.Services
                         }
                         var sc = JsonSerializer.Deserialize<RecordingSidecar>(File.ReadAllText(metaPath));
                         if (sc == null || sc.Width <= 0 || sc.Height <= 0) { File.Delete(metaPath); continue; }
+
                         sc.Settings.Encoder = "x264";
                         RecLog($"recovering interrupted recording: {outputPath}");
                         string? err = EncodeAndMuxCore(outputPath, videoRaw, audioRaw,
@@ -449,6 +684,14 @@ namespace Emutastic.Services
 
         private void Cleanup()
         {
+            try { _liveInput?.Dispose(); } catch { }
+            _liveInput = null;
+            if (_liveEncoder is { } enc)
+            {
+                try { if (!enc.HasExited) enc.Kill(true); } catch { }
+                try { enc.Dispose(); } catch { }
+                _liveEncoder = null;
+            }
             try { _videoTemp?.Dispose(); } catch { }
             try { _audioTemp?.Dispose(); } catch { }
             _videoTemp = null; _audioTemp = null;
