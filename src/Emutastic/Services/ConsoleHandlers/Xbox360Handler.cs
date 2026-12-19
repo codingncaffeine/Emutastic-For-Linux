@@ -16,6 +16,9 @@ namespace Emutastic.Services.ConsoleHandlers
 
         public override bool UsesAnalogStick => true;
         public override bool AcceptsVulkanHwRender => true;
+        // Xenia runs the game on the wall clock on its own threads, as PPSSPP does, and hands over the sound made
+        // since the last run: the sound device's queue has to be the clock (see PspHandler).
+        public override bool PaceByAudioBackpressure => true;
 
         public override void ConfigureControllerPorts(LibretroCore core)
         {
