@@ -52,11 +52,30 @@ namespace Emutastic.Services
         /// Unlike the single-handler actions above, any number of listeners may subscribe.</summary>
         public static event Action<Models.Game?, string, string>? HostCommandReceived;
 
+        /// <summary>Raised on the UI thread when a game ended without its normal shutdown: (game, what happened,
+        /// where the details are).</summary>
+        public static event Action<Models.Game?, string>? OnGameStoppedUnexpectedly;
+
         /// <summary>Raised on the UI thread when a game's host process has ended.</summary>
         public static event Action<int>? HostEnded;
 
         /// <summary>True while a game host runs <paramref name="gameId"/>.</summary>
         public static bool IsRunning(int gameId) => _liveHosts.ContainsKey(gameId);
+
+        // How a game process ended, in words: its exit code, or the signal that ended it (.NET reports a signal as
+        // 128 + its number).
+        private static string HowItEnded(Process proc)
+        {
+            int code;
+            try { code = proc.ExitCode; } catch { return "its exit code is unknown"; }
+            if (code > 128 && code < 128 + 32)
+            {
+                int signal = code - 128;
+                string name = signal switch { 4 => "SIGILL", 6 => "SIGABRT", 9 => "SIGKILL", 11 => "SIGSEGV", 15 => "SIGTERM", _ => $"signal {signal}" };
+                return $"ended by {name}";
+            }
+            return $"exit code {code}";
+        }
 
         /// <summary>Send one protocol line to the running host for <paramref name="gameId"/> (no-op if gone).</summary>
         public static void SendToHost(int gameId, string line)
@@ -264,7 +283,8 @@ namespace Emutastic.Services
             // Drain the child's stdout continuously (a full pipe would block the child) and act on
             // command lines. Anything not "EMUTASTIC-CMD <verb> [arg]" (e.g. a core's native printf)
             // is discarded — the host's real logging goes to emulator-host.log, not stdout.
-            _ = Task.Run(async () =>
+            string? fatalReason = null;   // a core's fatal error ("core-fatal"), the last one wins
+            var stdoutDone = Task.Run(async () =>
             {
                 try
                 {
@@ -275,6 +295,7 @@ namespace Emutastic.Services
                         string[] parts = line.Substring("EMUTASTIC-CMD ".Length).Split(' ', 2);
                         string verb = parts[0], arg = parts.Length > 1 ? parts[1] : "";
                         Trace.WriteLine($"[Launcher] host command: {verb} {arg}");
+                        if (verb == "core-fatal") fatalReason = arg;
                         Dispatcher.UIThread.Post(() =>
                         {
                             OnHostCommand?.Invoke(verb, arg);
@@ -293,6 +314,8 @@ namespace Emutastic.Services
                 try
                 {
                     await proc.WaitForExitAsync().ConfigureAwait(false);
+                    // The child's last lines (a fatal error's reason among them) are read before it is judged.
+                    await Task.WhenAny(stdoutDone, Task.Delay(2000)).ConfigureAwait(false);
                     result = TryReadResults(results, proc.ExitCode);
                 }
                 catch (Exception ex) { Trace.WriteLine($"[Launcher] supervise error: {ex.Message}"); }
@@ -312,7 +335,22 @@ namespace Emutastic.Services
                     try { GitHubSyncService.Instance.StopPeriodicSync(); } catch { }
                 }
 
-                Trace.WriteLine($"[Launcher] game host exited: code={result?.ExitCode}, playSeconds={result?.PlaySeconds}");
+                Trace.WriteLine(result != null
+                    ? $"[Launcher] game host exited: code={result.ExitCode}, playSeconds={result.PlaySeconds}"
+                    : "[Launcher] game host exited with no results file");
+                // No results: the game process ended without its normal shutdown (a core's fatal error, a crash,
+                // a kill). Its exit code, how it ended and why, in the log and in the status bar.
+                if (result == null)
+                {
+                    string how = HowItEnded(proc);
+                    Trace.WriteLine($"[Launcher] the game ended without its normal shutdown: {how}" +
+                                    (fatalReason != null ? $"; the core's fatal error: {fatalReason}" : ""));
+                    string logs = Path.Combine(AppPaths.GetFolder("Logs"), "emulator-host.log");
+                    string text = (game != null ? $"\"{game.Title}\" stopped" : "The game stopped") +
+                                  (fatalReason != null ? $": {fatalReason}" : $" unexpectedly ({how})") +
+                                  $". Details: {logs}";
+                    Dispatcher.UIThread.Post(() => OnGameStoppedUnexpectedly?.Invoke(game, text));
+                }
 
                 // A session that never started (exit 3) used to end in silence; say why.
                 if (result is { ExitCode: 3 } && OnLaunchFailed != null)

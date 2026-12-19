@@ -3774,6 +3774,12 @@ namespace Emutastic.Emulator
                 string[] labels = { "DEBUG", "INFO", "WARN", "ERROR" };
                 string tag = level < (uint)labels.Length ? labels[level] : $"L{level}";
                 System.Diagnostics.Trace.WriteLine($"[CORE {tag}] {msg.TrimEnd('\n', '\r')}");
+                // A core's fatal error (it ends the process right after): the library is told why, as the
+                // host gets no chance to write its results.
+                const string fatal = "Fatal error: ";
+                int at = msg.IndexOf(fatal, StringComparison.Ordinal);
+                if (level == 3 && at >= 0)
+                    EmitHostCommand?.Invoke("core-fatal " + msg[(at + fatal.Length)..].Replace('\n', ' ').Replace('\r', ' ').Trim());
             }
             catch { /* never let a log call throw back into native code */ }
         }

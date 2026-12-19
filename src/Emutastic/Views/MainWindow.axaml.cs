@@ -743,6 +743,8 @@ public partial class MainWindow : Window
         };
         // A game that could not start (the host's session start failed) says why, like the
         // BIOS-required dialog; before, it ended without a word.
+        // A game that ended without its normal shutdown says so at the bottom, with why and where the logs are.
+        Services.GameHostLauncher.OnGameStoppedUnexpectedly += (_, msg) => _vm?.SetStatus(msg, 15000);
         Services.GameHostLauncher.OnLaunchFailed += (g, msg) =>
             _ = new ConfirmDialog(g != null ? $"Couldn't start {g.Title}" : "Couldn't start the game",
                 msg, "OK", infoOnly: true).ShowDialog<bool>(this);
