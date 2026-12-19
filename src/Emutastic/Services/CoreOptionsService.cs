@@ -60,6 +60,7 @@ namespace Emutastic.Services
                 "mame2003_plus" => "MAME 2003-Plus", "mednafen_psx_hw" => "Mednafen PSX HW (Beetle)",
                 "midway_verdant" => "Midway Verdant",
                 "kernal64" => "Kernal64",
+                "xenia_emutastic" => "Xenia for Emutastic",
                 _ => name.Length == 0 ? name : char.ToUpper(name[0]) + name[1..].Replace("_", " "),
             };
         }
