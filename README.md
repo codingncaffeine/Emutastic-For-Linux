@@ -127,7 +127,7 @@ handled by the .NET BCL; `.7z`/`.rar`/`.tar`/`.gz` via SharpCompress (no native 
 ## Features
 
 Themes (Dark / Light / OLED / Midnight + a visual editor) · automatic artwork & metadata (OpenVGDB +
-libretro thumbnails, optional ScreenScraper) · **SDL3** controller support with analog-stick-as-D-pad ·
+libretro thumbnails, XboxUnity for Xbox 360, optional ScreenScraper) · **SDL3** controller support with analog-stick-as-D-pad ·
 **RetroAchievements** (unlock toasts with a full appearance editor, hardcore mode, Achievements tab
 with trophy case + activity heatmap, friends with unlock feeds + leaderboard toasts, CHD support) ·
 screenshots & **gameplay recording** (x264) · **GitHub cloud sync** (below) · disc swapping
@@ -310,6 +310,8 @@ list. Please support those projects directly.
 
 Controller illustrations from [OpenEmuControllerArt](https://github.com/kodi-game/OpenEmuControllerArt)
 (BSD 3-Clause; not affiliated with OpenEmu). Bezels from [The Bezel Project](https://github.com/thebezelproject).
+Xbox 360 box art from [XboxUnity](https://xboxunity.net/), the community cover database, matched by each
+game's title ID.
 Inspired by [OpenEmu](https://openemu.org/) for macOS. Full license texts in `NOTICES.txt`.
 
 This is a community Linux port of [Emutastic](https://github.com/codingncaffeine/Emutastic) by the same author.

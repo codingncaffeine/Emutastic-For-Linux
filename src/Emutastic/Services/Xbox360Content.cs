@@ -134,6 +134,69 @@ namespace Emutastic.Services
         }
 
         /// <summary>
+        /// The title ID of an Xbox 360 game or add-on: from a package's header, or from the execution info in the
+        /// header of default.xex (inside a disc image's root, or the file itself). Null when there is none to read.
+        /// </summary>
+        public static uint? TitleId(string path)
+        {
+            try
+            {
+                string ext = Path.GetExtension(path);
+                if (ext.Length == 0) return ReadPackage(path)?.TitleId;
+                using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+                if (ext.Equals(".xex", StringComparison.OrdinalIgnoreCase)) return XexTitleId(fs, 0);
+                if (!ext.Equals(".iso", StringComparison.OrdinalIgnoreCase)) return null;
+                foreach (long at in new[] { Xgd2Descriptor, Xgd3Descriptor, PartitionOnlyDescriptor })
+                {
+                    if (!HasMagicAt(fs, at)) continue;
+                    long partition = at - PartitionOnlyDescriptor;
+                    Span<byte> descriptor = stackalloc byte[28];
+                    fs.Seek(at, SeekOrigin.Begin);
+                    fs.ReadExactly(descriptor);
+                    uint rootSector = BinaryPrimitives.ReadUInt32LittleEndian(descriptor[20..]);
+                    uint rootSize = Math.Min(BinaryPrimitives.ReadUInt32LittleEndian(descriptor[24..]), 1u << 20);
+                    var table = new byte[rootSize];
+                    fs.Seek(partition + (long)rootSector * 2048, SeekOrigin.Begin);
+                    fs.ReadExactly(table);
+                    // A directory entry: left, right (u16), start sector, size (u32), attributes, name length (u8),
+                    // name. Find the name with its length byte in front of it.
+                    int name = IndexOfIgnoreCase(table, "\u000Bdefault.xex");
+                    if (name < 9) return null;
+                    uint xexSector = BinaryPrimitives.ReadUInt32LittleEndian(table.AsSpan(name - 9));
+                    return XexTitleId(fs, partition + (long)xexSector * 2048);
+                }
+                return null;
+            }
+            catch (IOException) { return null; }
+            catch (UnauthorizedAccessException) { return null; }
+        }
+
+        // The XEX2 header lists optional headers as (key, value) pairs; the execution info (key 0x00040006) holds
+        // the title ID 12 bytes in. Big-endian throughout.
+        private static uint? XexTitleId(FileStream fs, long xexStart)
+        {
+            var header = new byte[0x1000];
+            fs.Seek(xexStart, SeekOrigin.Begin);
+            if (fs.Read(header, 0, header.Length) < 24) return null;
+            if (Encoding.ASCII.GetString(header, 0, 4) != "XEX2") return null;
+            uint count = BinaryPrimitives.ReadUInt32BigEndian(header.AsSpan(20));
+            for (int i = 0; i < count && 32 + 8 * i <= header.Length; i++)
+            {
+                uint key = BinaryPrimitives.ReadUInt32BigEndian(header.AsSpan(24 + 8 * i));
+                if (key != 0x00040006) continue;
+                uint offset = BinaryPrimitives.ReadUInt32BigEndian(header.AsSpan(28 + 8 * i));
+                Span<byte> info = stackalloc byte[16];
+                fs.Seek(xexStart + offset, SeekOrigin.Begin);
+                if (fs.Read(info) != info.Length) return null;
+                return BinaryPrimitives.ReadUInt32BigEndian(info[12..]);
+            }
+            return null;
+        }
+
+        private static int IndexOfIgnoreCase(byte[] data, string ascii)
+            => Encoding.Latin1.GetString(data).IndexOf(ascii, StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>
         /// What tells one Xbox or Xbox 360 disc image from another: the game partition's volume descriptor (it holds
         /// the disc's mastering time) and its root directory table. Discs of one layout share their size and the
         /// filler at both ends, so a fingerprint of the ends alone makes every one of them a duplicate of the first.
@@ -160,6 +223,76 @@ namespace Emutastic.Services
                 return identity;
             }
             return null;
+        }
+
+        /// <summary>XboxUnity's list of community covers for a title (JSON; no account).</summary>
+        public static string XboxUnityCoverListUrl(uint titleId)
+            => $"https://xboxunity.net/Resources/Lib/CoverInfo.php?titleid={titleId:X8}";
+
+        /// <summary>XboxUnity's address for a cover. It answers with a redirect to where the picture is kept (the
+        /// title ID's letter case and the file type vary per cover), written malformed: "http:/assets…".</summary>
+        public static string XboxUnityCoverUrl(string coverId)
+            => $"https://xboxunity.net/Resources/Lib/Cover.php?size=large&cid={Uri.EscapeDataString(coverId)}";
+
+        /// <summary>The picture's address from XboxUnity's redirect: "http:/host/…" (one slash) and plain HTTP made
+        /// a proper HTTPS address. Null when the redirect names no XboxUnity host.</summary>
+        public static string? RepairXboxUnityRedirect(string? location)
+        {
+            if (string.IsNullOrWhiteSpace(location)) return null;
+            string rest = location.Trim();
+            foreach (string prefix in new[] { "https://", "http://", "https:/", "http:/" })
+                if (rest.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) { rest = rest[prefix.Length..]; break; }
+            if (!rest.StartsWith("assets.xboxunity.net/", StringComparison.OrdinalIgnoreCase)
+                && !rest.StartsWith("xboxunity.net/", StringComparison.OrdinalIgnoreCase)) return null;
+            return "https://" + rest;
+        }
+
+        /// <summary>The cover to use from XboxUnity's list: an official scan first, then the best rated, then the
+        /// first listed. Null when the title has none.</summary>
+        public static string? PickXboxUnityCover(string json)
+        {
+            try
+            {
+                using var doc = System.Text.Json.JsonDocument.Parse(json);
+                if (!doc.RootElement.TryGetProperty("Covers", out var covers) || covers.ValueKind != System.Text.Json.JsonValueKind.Array)
+                    return null;
+                string? best = null;
+                (int official, int rating) bestRank = (-1, -1);
+                foreach (var c in covers.EnumerateArray())
+                {
+                    string? id = c.TryGetProperty("CoverID", out var idv) ? idv.ToString() : null;
+                    if (string.IsNullOrWhiteSpace(id)) continue;
+                    int official = c.TryGetProperty("Official", out var o) && o.ToString() == "1" ? 1 : 0;
+                    int rating = c.TryGetProperty("Rating", out var r) && int.TryParse(r.ToString(), out int rv) ? rv : 0;
+                    if ((official, rating).CompareTo(bestRank) > 0) { best = id; bestRank = (official, rating); }
+                }
+                return best;
+            }
+            catch (System.Text.Json.JsonException) { return null; }
+        }
+
+        /// <summary>
+        /// The front of an XboxUnity cover. Its covers are whole case wraps (back, spine, front: 129 + 14 + 129 mm on an
+        /// Xbox 360 case insert), so the front is the right 129/272 of the picture. A picture taller than wide is
+        /// already a front and is kept whole. JPEG bytes, or null when the picture can't be read.
+        /// </summary>
+        public static byte[]? FrontOfCaseWrap(byte[] image)
+        {
+            using var bitmap = SkiaSharp.SKBitmap.Decode(image);
+            if (bitmap == null) return null;
+            SkiaSharp.SKBitmap front = bitmap;
+            SkiaSharp.SKBitmap? cropped = null;
+            if (bitmap.Width > bitmap.Height)
+            {
+                int x = (int)Math.Round(bitmap.Width * (143.0 / 272.0));
+                cropped = new SkiaSharp.SKBitmap(bitmap.Width - x, bitmap.Height);
+                if (!bitmap.ExtractSubset(cropped, new SkiaSharp.SKRectI(x, 0, bitmap.Width, bitmap.Height))) return null;
+                front = cropped;
+            }
+            using (cropped)
+            using (var img = SkiaSharp.SKImage.FromBitmap(front))
+            using (var data = img.Encode(SkiaSharp.SKEncodedImageFormat.Jpeg, 92))
+                return data?.ToArray();
         }
 
         private static bool HasMagicAt(FileStream fs, long at)

@@ -58,6 +58,29 @@ namespace Emutastic
                 ExpectGame("extracted game's default.xex (folder name)", xex, true, "Some Extracted Game");
                 ExpectGame("another .xex is not the game", otherXex, false, null);
 
+                // Title IDs: from a package header, and from default.xex inside a disc.
+                Check("title ID of a package", Xbox360Content.TitleId(arcade) == 0x58410954);
+                string idDisc = Disc(dir, "Id Disc.iso", 0xFDA0000, "default.xex", 0x4D5307D1);
+                Check("title ID of a disc from its default.xex", Xbox360Content.TitleId(idDisc) == 0x4D5307D1,
+                    $"{Xbox360Content.TitleId(idDisc):X8}");
+                Check("no title ID without default.xex", Xbox360Content.TitleId(xgd2) == null);
+                Check("XboxUnity: an official cover first", Xbox360Content.PickXboxUnityCover(
+                    "{\"Covers\":[{\"CoverID\":\"1\",\"Rating\":\"5\",\"Official\":\"0\"},{\"CoverID\":\"2\",\"Rating\":null,\"Official\":\"1\"}]}") == "2");
+                Check("XboxUnity: the best rated among official covers", Xbox360Content.PickXboxUnityCover(
+                    "{\"Covers\":[{\"CoverID\":\"3\",\"Rating\":\"2\",\"Official\":\"1\"},{\"CoverID\":\"4\",\"Rating\":\"5\",\"Official\":\"1\"}]}") == "4");
+                Check("XboxUnity: its malformed redirect repaired", Xbox360Content.RepairXboxUnityRedirect(
+                    "http:/assets.xboxunity.net/web/Covers/584108FF/5361/Cover.png")
+                    == "https://assets.xboxunity.net/web/Covers/584108FF/5361/Cover.png");
+                Check("XboxUnity: a redirect elsewhere is not followed",
+                    Xbox360Content.RepairXboxUnityRedirect("http://example.com/x.jpg") == null);
+                Check("XboxUnity: no covers", Xbox360Content.PickXboxUnityCover("{\"Covers\":[],\"CoversCount\":0}") == null);
+                // A case wrap 272 wide: the front is the right 129.
+                using (var wrap = new SkiaSharp.SKBitmap(272, 200))
+                using (var img = SkiaSharp.SKImage.FromBitmap(wrap))
+                using (var data = img.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100))
+                using (var front = SkiaSharp.SKBitmap.Decode(Xbox360Content.FrontOfCaseWrap(data.ToArray())))
+                    Check("XboxUnity: the front of a case wrap", front is { Width: 129, Height: 200 }, $"{front?.Width}x{front?.Height}");
+
                 // Fingerprints: two discs of one layout and size, the same at both ends, are not duplicates.
                 string twinA = Disc(dir, "Twin A.iso", 0xFDA0000, "default.xex");
                 string twinB = Disc(dir, "Twin B.iso", 0xFDA0000, "other.xex");
@@ -128,12 +151,14 @@ namespace Emutastic
             importer.ImportFilesAsync(new[] { folder }, hint);
             Check("import finished", drained.Wait(TimeSpan.FromMinutes(10)));
             // Fingerprints run in the background after the import and remove duplicates: list after they settle.
-            System.Threading.Thread.Sleep(TimeSpan.FromSeconds(90));
+            System.Threading.Thread.Sleep(TimeSpan.FromSeconds(180));
             var games = db.GetAllGames();
             foreach (var g in games.OrderBy(g => g.Console).ThenBy(g => g.Title, StringComparer.OrdinalIgnoreCase))
                 Console.WriteLine($"  {g.Console,-10} {g.Title,-50} {Path.GetFileName(g.RomPath)}");
             foreach (var grp in games.GroupBy(g => g.Console))
-                Console.WriteLine($"library: {grp.Key}: {grp.Count()} games");
+                Console.WriteLine($"library: {grp.Key}: {grp.Count()} games, {grp.Count(g => !string.IsNullOrEmpty(g.CoverArtPath) && File.Exists(g.CoverArtPath))} with a cover");
+            foreach (var g in games.Where(g => string.IsNullOrEmpty(g.CoverArtPath)))
+                Console.WriteLine($"  no cover: {g.Title} (title {Xbox360Content.TitleId(g.RomPath):X8})");
             var core = new CoreManager(App.Configuration);
             var first = games.FirstOrDefault(g => g.Console == "Xbox 360");
             string? corePath = first == null ? null : core.GetCorePathForGame(first);
@@ -163,7 +188,7 @@ namespace Emutastic
 
         // A disc image: the XDVDFS descriptor at `descriptorAt` and, when `rootFile` is given, a root directory table
         // naming it (two sectors after the descriptor). Sparse: only the written blocks take space.
-        private static string Disc(string dir, string name, long descriptorAt, string? rootFile)
+        private static string Disc(string dir, string name, long descriptorAt, string? rootFile, uint? xexTitleId = null)
         {
             string p = Path.Combine(dir, name);
             using var fs = new FileStream(p, FileMode.Create, FileAccess.Write);
@@ -176,9 +201,27 @@ namespace Emutastic
             fs.Seek(descriptorAt, SeekOrigin.Begin);
             fs.Write(descriptor);
             var root = new byte[0x800];
-            if (rootFile != null) Encoding.ASCII.GetBytes(rootFile).CopyTo(root, 14);
+            if (rootFile != null)
+            {
+                // One directory entry: the file starts at the sector after the table.
+                BinaryPrimitives.WriteUInt32LittleEndian(root.AsSpan(4), rootSector + 1);
+                BinaryPrimitives.WriteUInt32LittleEndian(root.AsSpan(8), 0x800);
+                root[13] = (byte)rootFile.Length;
+                Encoding.ASCII.GetBytes(rootFile).CopyTo(root, 14);
+            }
             fs.Seek(partition + rootSector * 0x800L, SeekOrigin.Begin);
             fs.Write(root);
+            if (xexTitleId is uint tid)
+            {
+                // An XEX2 header with one optional header, the execution info, holding the title ID.
+                var xex = new byte[0x800];
+                Encoding.ASCII.GetBytes("XEX2").CopyTo(xex, 0);
+                BinaryPrimitives.WriteUInt32BigEndian(xex.AsSpan(20), 1);
+                BinaryPrimitives.WriteUInt32BigEndian(xex.AsSpan(24), 0x00040006);
+                BinaryPrimitives.WriteUInt32BigEndian(xex.AsSpan(28), 0x100);
+                BinaryPrimitives.WriteUInt32BigEndian(xex.AsSpan(0x100 + 12), tid);
+                fs.Write(xex);
+            }
             fs.SetLength(Math.Max(fs.Length, descriptorAt + 0x1000000));  // filler past the tail window
             return p;
         }

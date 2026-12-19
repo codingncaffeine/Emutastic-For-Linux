@@ -703,6 +703,49 @@ namespace Emutastic.Services
             return urls;
         }
 
+        // XboxUnity's own client: redirects are followed by hand (its are malformed), and its case scans are larger
+        // than the 5 s the thumbnail client allows.
+        private static readonly HttpClient XboxUnityHttp = CreateXboxUnityHttp();
+
+        private static HttpClient CreateXboxUnityHttp()
+        {
+            var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(20) };
+            http.DefaultRequestHeaders.Add("User-Agent", "Emutastic/1.0");
+            return http;
+        }
+
+        // XboxUnity: the list of covers for the title, the chosen cover's front saved as {cacheKey}.jpg.
+        private async Task<string?> FetchXboxUnityCoverAsync(uint titleId, string cacheKey, string console)
+        {
+            try
+            {
+                string localPath = Path.Combine(AppPaths.GetFolder("Artwork", console), $"{cacheKey}.jpg");
+                if (File.Exists(localPath)) return localPath;
+                string json = await XboxUnityHttp.GetStringAsync(Xbox360Content.XboxUnityCoverListUrl(titleId));
+                if (Xbox360Content.PickXboxUnityCover(json) is not { } coverId) return null;
+                // The cover's address answers with a malformed redirect to the picture: follow it by hand.
+                using var redirect = await XboxUnityHttp.GetAsync(Xbox360Content.XboxUnityCoverUrl(coverId));
+                string? location = redirect.Headers.TryGetValues("Location", out var values) ? values.FirstOrDefault() : null;
+                string? pictureUrl = (int)redirect.StatusCode is >= 300 and < 400
+                    ? Xbox360Content.RepairXboxUnityRedirect(location)
+                    : null;
+                if (pictureUrl == null)
+                {
+                    System.Diagnostics.Trace.WriteLine($"[Artwork] XboxUnity: no picture for cover {coverId} (HTTP {(int)redirect.StatusCode}, location \"{location}\")");
+                    return null;
+                }
+                byte[] wrap = await XboxUnityHttp.GetByteArrayAsync(pictureUrl);
+                if (await Task.Run(() => Xbox360Content.FrontOfCaseWrap(wrap)) is not { } front) return null;
+                await File.WriteAllBytesAsync(localPath, front);
+                return localPath;
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Trace.WriteLine($"[Artwork] XboxUnity cover failed for title {titleId:X8}: {ex.Message}");
+                return null;
+            }
+        }
+
         public async Task<string?> DownloadArtworkAsync(string imageUrl, string cacheKey, string? console = null)
         {
             if (string.IsNullOrWhiteSpace(imageUrl)) return null;
@@ -955,7 +998,32 @@ namespace Emutastic.Services
             // GameCube set's fuzzy match would hand one a home game's box)
             string? artworkPath = null;
 
-            if (!string.IsNullOrWhiteSpace(console) && !IsTriforceDisc(console, romPath))
+            // Xbox 360 (libretro's set has a dozen covers): XboxUnity's community case scans first (front cropped),
+            // which need no account and match by the title ID in the game's files, an exact match; then SteamGridDB
+            // by name when the user has a token.
+            if (console == "Xbox 360" && !string.IsNullOrWhiteSpace(romPath))
+            {
+                if (await Task.Run(() => Xbox360Content.TitleId(romPath)) is uint titleId)
+                {
+                    artworkPath = await FetchXboxUnityCoverAsync(titleId, md5Hash, console);
+                    if (artworkPath != null)
+                        System.Diagnostics.Debug.WriteLine($"Artwork found (XboxUnity, title {titleId:X8}): {artworkPath}");
+                }
+                if (artworkPath == null)
+                {
+                    try
+                    {
+                        var emuTv = App.Configuration?.GetEmuTvConfiguration();
+                        if (emuTv is { SteamGridDbEnabled: true } && !string.IsNullOrWhiteSpace(emuTv.SteamGridDbToken)
+                            && !string.IsNullOrWhiteSpace(result.Title)
+                            && await new SteamGridDbService().FetchCoverUrlAsync(emuTv.SteamGridDbToken, result.Title) is { Length: > 0 } sgdbUrl)
+                            artworkPath = await DownloadArtworkAsync(sgdbUrl, md5Hash, console);
+                    }
+                    catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"SteamGridDB cover failed: {ex.Message}"); }
+                }
+            }
+
+            if (artworkPath == null && !string.IsNullOrWhiteSpace(console) && !IsTriforceDisc(console, romPath))
             {
                 // Build list of title candidates to try
                 var titleCandidates = new List<string>();
