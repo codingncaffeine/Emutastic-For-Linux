@@ -90,6 +90,21 @@ namespace Emutastic
                 string twinA2 = Disc(dir, "Twin A again.iso", 0xFDA0000, "default.xex");
                 Check("the same disc gets the same fingerprint", RomService.HashRom(twinA) == RomService.HashRom(twinA2));
 
+                // Packages: a re-signed or unlocked copy (only the signature and license block differ) is the same
+                // game; a change past that block is another package.
+                byte[] signedBytes = Package("LIVE", Xbox360Content.ContentArcade, 0x58410954, "Sample Arcade Game", "Sample Game");
+                byte[] resignedBytes = (byte[])signedBytes.Clone();
+                for (int i = 4; i < 0x344; i++) resignedBytes[i] = (byte)(i * 7);
+                resignedBytes[0] = (byte)'C'; resignedBytes[1] = (byte)'O'; resignedBytes[2] = (byte)'N'; resignedBytes[3] = (byte)' ';
+                byte[] otherBytes = (byte[])signedBytes.Clone();
+                otherBytes[0x1F00] ^= 0xFF;
+                string signed = Write(dir, "FP0000000001", signedBytes);
+                string resigned = Write(dir, "FP0000000002", resignedBytes);
+                string otherPackage = Write(dir, "FP0000000003", otherBytes);
+                Check("a re-signed copy of a package gets its fingerprint", RomService.HashRom(signed) == RomService.HashRom(resigned),
+                    $"{RomService.HashRom(signed)} {RomService.HashRom(resigned)}");
+                Check("another package gets another fingerprint", RomService.HashRom(signed) != RomService.HashRom(otherPackage));
+
                 // Zips: one package inside is read without extracting; anything else is not 360 content.
                 string dlcZip = Zip(dir, "Sample Game - Extra Pack (Addon).zip", ("58410954/00000002/ABCDEF0123", File.ReadAllBytes(dlc)));
                 string tuZip = Zip(dir, "Sample Game (Title Update).zip", ("ABCDEF0124", File.ReadAllBytes(tu)));

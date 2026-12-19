@@ -532,7 +532,42 @@ namespace Emutastic.Services
         private static string MakeCacheKey(string filePath)
         {
             var fi = new FileInfo(filePath);
-            return $"{filePath}|{fi.Length}|{fi.LastWriteTimeUtc:o}";
+            // Xbox 360 packages are fingerprinted without their signature (below): a key of their own, so a hash
+            // cached by the older whole-file rule is not reused.
+            string kind = Xbox360PackageSkip(filePath) > 0 ? "|x360pkg" : "";
+            return $"{filePath}|{fi.Length}|{fi.LastWriteTimeUtc:o}{kind}";
+        }
+
+        /// <summary>
+        /// Bytes at the start of a file the fingerprint leaves out: an Xbox 360 package's signature and license
+        /// block (everything before its metadata, 0x344 bytes). Copies of one package differ there and nowhere else
+        /// when one was re-signed or unlocked, so with them they would be two games in the library. 0 for any other
+        /// file.
+        /// </summary>
+        private static long Xbox360PackageSkip(string filePath)
+        {
+            try
+            {
+                using var stream = File.OpenRead(filePath);
+                return Xbox360PackageSkip(stream);
+            }
+            catch (IOException) { return 0; }
+            catch (UnauthorizedAccessException) { return 0; }
+        }
+
+        private static long Xbox360PackageSkip(Stream stream)
+        {
+            var header = new byte[0x1712];
+            if (stream.Length < header.Length) return 0;
+            stream.Seek(0, SeekOrigin.Begin);
+            int got = 0;
+            while (got < header.Length)
+            {
+                int n = stream.Read(header, got, header.Length - got);
+                if (n <= 0) return 0;
+                got += n;
+            }
+            return Xbox360Content.ReadPackageHeader(header) != null ? 0x344 : 0;
         }
 
         // Files above this size use a fast fingerprint (first 1 MB + last 1 MB + size)
@@ -562,6 +597,8 @@ namespace Emutastic.Services
             {
                 // Fast fingerprint: head + tail + filesize
                 using var stream = File.OpenRead(filePath);
+                long skip = Xbox360PackageSkip(stream);
+                stream.Seek(skip, SeekOrigin.Begin);
                 var head = new byte[FingerprintWindowBytes];
                 int headRead = stream.Read(head, 0, head.Length);
                 md5.TransformBlock(head, 0, headRead, null, 0);
@@ -582,6 +619,7 @@ namespace Emutastic.Services
             else
             {
                 using var stream = File.OpenRead(filePath);
+                stream.Seek(Xbox360PackageSkip(stream), SeekOrigin.Begin);
                 byte[] hash = md5.ComputeHash(stream);
                 hex = BitConverter.ToString(hash).Replace("-", "").ToLowerInvariant();
             }

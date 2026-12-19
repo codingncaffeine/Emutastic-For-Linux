@@ -1366,6 +1366,38 @@ namespace Emutastic.Services
         }
 
         /// <summary>
+        /// Xbox 360 packages are fingerprinted without their signature block (RomService.HashRom), so a re-signed or
+        /// unlocked copy of a game is a duplicate of it. Games imported under the older whole-file rule get their
+        /// fingerprint again here, and copies that now match collapse into the oldest entry, as an import does.
+        /// After the first run every fingerprint comes from the hash cache.
+        /// </summary>
+        private async Task RefingerprintXbox360PackagesAsync()
+        {
+            var games = _db.GetAllGames().Where(g => g.Console == "Xbox 360" && !string.IsNullOrEmpty(g.RomHash)
+                                                     && !string.IsNullOrEmpty(g.RomPath) && File.Exists(g.RomPath))
+                                         .OrderBy(g => g.Id).ToList();
+            foreach (var game in games)
+            {
+                try
+                {
+                    if (Xbox360Content.ReadPackage(game.RomPath) == null) continue;
+                    string hash = await Task.Run(() => RomService.HashRom(game.RomPath));
+                    if (string.IsNullOrEmpty(hash) || hash == game.RomHash) continue;
+                    _db.UpdateHash(game.Id, hash);
+                    int? existingId = _db.GetExistingGameIdByHash(hash, game.Console, game.Id);
+                    if (existingId == null) continue;
+                    int keep = Math.Min(existingId.Value, game.Id), drop = Math.Max(existingId.Value, game.Id);
+                    _db.DeleteGame(drop);
+                    ImportLog($"Xbox 360: [{game.Title}] another copy of the same package: kept id={keep}, deleted id={drop}");
+                }
+                catch (Exception ex)
+                {
+                    ImportLog($"Xbox 360: fingerprint failed for [{game.Title}]: {ex.Message}");
+                }
+            }
+        }
+
+        /// <summary>
         /// Heals an interrupted import. Imports insert each game immediately with an empty hash, then
         /// compute the hash + fetch artwork in a background task that holds <see cref="_hashSemaphore"/>
         /// for its whole duration — including the (slow) network art fetch. On Windows the art fetch is
@@ -1381,6 +1413,7 @@ namespace Emutastic.Services
         /// </summary>
         public async Task ResumeIncompleteImportsAsync()
         {
+            await RefingerprintXbox360PackagesAsync();
             var unhashed = _db.GetGamesWithoutHash();
             if (unhashed.Count == 0) return;
 
