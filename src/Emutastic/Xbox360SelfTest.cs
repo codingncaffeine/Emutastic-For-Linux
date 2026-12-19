@@ -115,6 +115,7 @@ namespace Emutastic
                 Check("Xbox 360 discs are not bundled into a playlist", M3uBundler.FindBundles(new[] { d1, d2 }).Count == 0);
 
                 ProfileNameChecks();
+                XeniaImportChecks(dir);
 
                 Check("the console has a core", CoreManager_HasXbox360());
                 Check("refresh scans files with no extension", RomService.GetExtensionsForConsole("Xbox 360").Contains(""));
@@ -124,7 +125,9 @@ namespace Emutastic
                 try { Directory.Delete(dir, recursive: true); } catch { }
             }
 
-            if (args.Length > 0 && Directory.Exists(args[0])) ImportFolder(args[0], args);
+            int ix = Array.IndexOf(args, "--import-xenia");
+            if (ix >= 0 && ix + 2 < args.Length) ImportXenia(args[ix + 1], args[ix + 2]);
+            else if (args.Length > 0 && Directory.Exists(args[0])) ImportFolder(args[0], args);
 
             Console.WriteLine($"=== {(_fail == 0 ? "PASS" : "FAIL")}: {_pass} passed, {_fail} failed ===");
             return _fail == 0 ? 0 : 1;
@@ -163,6 +166,93 @@ namespace Emutastic
                 set("");   // leaves the core as it was
             }
             finally { System.Runtime.InteropServices.NativeLibrary.Free(lib); }
+        }
+
+        // The copy from a standalone Xenia, on a made-up content folder: everything new arrives intact, a file already
+        // in Emutastic's folder is kept as it is, no partial file is left, a second look finds nothing to do, and a
+        // cancelled copy leaves nothing behind.
+        private static void XeniaImportChecks(string dir)
+        {
+            string src = Path.Combine(dir, "xenia-content"), dst = Path.Combine(dir, "emutastic-content");
+            const string Xuid = "E0300000A7CE7DF3";
+            var files = new (string rel, int size)[]
+            {
+                ($"{Xuid}/FFFE07D1/00010000/{Xuid}/Account", 404),
+                ($"{Xuid}/535107D4/00000001/game01/savedata", 223),
+                ($"{Xuid}/535107D4/Headers/00000001/game01", 900),
+                ("0000000000000000/58410A23/00000002/TABLE01", 3_000_000),
+            };
+            var rng = new Random(360);
+            foreach (var (rel, size) in files)
+            {
+                var bytes = new byte[size];
+                rng.NextBytes(bytes);
+                Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(src, rel))!);
+                File.WriteAllBytes(Path.Combine(src, rel), bytes);
+            }
+            string kept = Path.Combine(dst, files[1].rel);
+            Directory.CreateDirectory(Path.GetDirectoryName(kept)!);
+            File.WriteAllText(kept, "the save already in Emutastic");
+
+            var plan = Xbox360XeniaImport.Survey(src, dst, corePath: null);
+            Check("import: the survey skips what is already there", plan.Files.Count == 3
+                && plan.TotalBytes == 404 + 900 + 3_000_000, $"{plan.Files.Count} files, {plan.TotalBytes} bytes");
+            Check("import: the profile is found", plan.Profiles.Count == 1 && plan.Profiles[0].Xuid == Xuid);
+
+            var cancelled = new System.Threading.CancellationTokenSource();
+            cancelled.Cancel();
+            bool threw = false;
+            try { Xbox360XeniaImport.CopyAsync(plan, new Progress<long>(), cancelled.Token).GetAwaiter().GetResult(); }
+            catch (OperationCanceledException) { threw = true; }
+            Check("import: a cancelled copy stops and copies nothing", threw
+                && !File.Exists(Path.Combine(dst, files[0].rel)) && !File.Exists(Path.Combine(dst, files[3].rel)));
+
+            long reported = 0;
+            Xbox360XeniaImport.CopyAsync(plan, new SyncProgress(b => reported = b), default).GetAwaiter().GetResult();
+            Check("import: every new file arrives intact", files.Where(f => f.rel != files[1].rel).All(f =>
+                File.ReadAllBytes(Path.Combine(src, f.rel)).AsSpan().SequenceEqual(File.ReadAllBytes(Path.Combine(dst, f.rel)))));
+            Check("import: a file already there is not overwritten", File.ReadAllText(kept) == "the save already in Emutastic");
+            Check("import: progress reaches the total", reported == plan.TotalBytes, $"{reported} of {plan.TotalBytes}");
+            Check("import: no partial file is left",
+                !Directory.EnumerateFiles(dst, "*.emutastic-copy", SearchOption.AllDirectories).Any());
+            Check("import: a second look finds nothing to copy", !Xbox360XeniaImport.Survey(src, dst, null).HasWork);
+            Check("import: sizes read as people say them", Xbox360XeniaImport.Size(4_724_464_025) == "4.4 GB"
+                && Xbox360XeniaImport.Size(151_552) == "148 KB" && Xbox360XeniaImport.Size(223) == "223 bytes");
+        }
+
+        // Progress<T> posts to a captured context; the self-test has none, so reports are taken as they come.
+        private sealed class SyncProgress(Action<long> report) : IProgress<long>
+        {
+            public void Report(long value) => report(value);
+        }
+
+        // `--selftest-xbox360 --import-xenia SOURCE CORE`: the real copy of a Xenia content folder into this
+        // profile's Xbox 360 folder (run it with --portable in a test profile), then every file compared.
+        private static void ImportXenia(string source, string core)
+        {
+            App.Configuration = new Emutastic.Configuration.JsonConfigurationService();
+            System.Threading.Tasks.Task.Run(() => App.Configuration.LoadAsync()).GetAwaiter().GetResult();
+            string target = Xbox360XeniaImport.EmutasticContentFolder();
+            var plan = Xbox360XeniaImport.Survey(source, target, core);
+            Console.WriteLine($"import from {source}: {plan.Files.Count} files, {Xbox360XeniaImport.Size(plan.TotalBytes)}, " +
+                              $"profiles: {string.Join(", ", plan.Profiles.Select(p => $"{p.Xuid} = {p.Gamertag ?? "?"}"))}");
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            Xbox360XeniaImport.CopyAsync(plan, new SyncProgress(_ => { }), default).GetAwaiter().GetResult();
+            Console.WriteLine($"copied in {watch.Elapsed.TotalSeconds:0} s to {target}");
+            int same = 0, differ = 0;
+            foreach (var (rel, _) in plan.Files)
+            {
+                using var a = File.OpenRead(Path.Combine(source, rel));
+                using var b = File.OpenRead(Path.Combine(target, rel));
+                if (System.Security.Cryptography.SHA256.HashData(a).AsSpan()
+                        .SequenceEqual(System.Security.Cryptography.SHA256.HashData(b))) same++;
+                else { differ++; Console.WriteLine($"  differs: {rel}"); }
+            }
+            Check("real import: every file copied is identical", differ == 0 && same == plan.Files.Count, $"{same} same, {differ} differ");
+            Check("real import: the profile name comes from the copied profile", Xbox360XeniaImport.NameFrom(plan) != null,
+                Xbox360XeniaImport.NameFrom(plan) ?? "none");
+            Console.WriteLine($"profile name after the import: {Xbox360XeniaImport.NameFrom(plan)}");
+            Check("real import: a second look finds nothing to copy", !Xbox360XeniaImport.Survey(source, target, core).HasWork);
         }
 
         private static bool CoreManager_HasXbox360()

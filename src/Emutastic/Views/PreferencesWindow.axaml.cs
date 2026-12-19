@@ -3040,6 +3040,26 @@ public partial class PreferencesWindow : Window
         Grid.SetColumn(label, 0); Grid.SetColumn(value, 1); Grid.SetColumn(change, 2);
         row.Children.Add(label); row.Children.Add(value); row.Children.Add(change);
         panel.Children.Add(row);
+
+        // The copy from a standalone Xenia, again (it is offered once, before the first game).
+        var importRow = new Grid { Margin = new Thickness(0, 6, 0, 2), ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+        var importLabel = new TextBlock { Text = "Profiles, saves and add-ons from Xenia", Foreground = Brush("TextSecondaryBrush"),
+            FontSize = 12, FontFamily = Font("PrimaryFont"), VerticalAlignment = VerticalAlignment.Center,
+            TextWrapping = TextWrapping.Wrap };
+        var import = new Button { Content = "Copy…", VerticalAlignment = VerticalAlignment.Center,
+            Theme = (Avalonia.Styling.ControlTheme?)(this.TryFindResource("PrefActionBtn", out var ti) ? ti : null) };
+        import.Click += async (_, _) =>
+        {
+            string? name = await Services.Xbox360Profile.OfferXeniaImportAsync(this, fromPreferences: true);
+            if (name != null && Services.Xbox360Profile.Problem(Services.Xbox360Profile.Current) != null)
+            {
+                await Services.Xbox360Profile.SaveAsync(name);
+                value.Text = Shown(name);
+            }
+        };
+        Grid.SetColumn(importLabel, 0); Grid.SetColumn(import, 1);
+        importRow.Children.Add(importLabel); importRow.Children.Add(import);
+        panel.Children.Add(importRow);
         panel.Children.Add(new TextBlock { Text = "Guide button: hold Back and Start together for a second.",
             FontSize = 11, FontFamily = Font("PrimaryFont"), Foreground = Brush("TextMutedBrush"),
             TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0) });

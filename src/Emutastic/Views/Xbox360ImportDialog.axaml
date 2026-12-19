@@ -1,0 +1,24 @@
+<Window xmlns="https://github.com/avaloniaui"
+        Icon="/Assets/banners and icons/emutastic-logo.png"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="Emutastic.Views.Xbox360ImportDialog"
+        x:CompileBindings="False"
+        Width="440" SizeToContent="Height" CanResize="False"
+        WindowStartupLocation="CenterOwner"
+        Background="{DynamicResource BgPrimaryBrush}"
+        Title="Copy from Xenia">
+    <StackPanel Margin="20" Spacing="12">
+        <TextBlock Text="Copy your Xbox 360 data from Xenia?" FontFamily="{DynamicResource PrimaryFont}"
+                   FontSize="15" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+        <TextBlock Name="InfoText" FontFamily="{DynamicResource PrimaryFont}" FontSize="12" TextWrapping="Wrap"
+                   Foreground="{DynamicResource TextSecondaryBrush}"/>
+        <ProgressBar Name="Progress" Minimum="0" Maximum="100" Height="6" IsVisible="False"
+                     Foreground="{DynamicResource AccentBrush}" Background="{DynamicResource BgTertiaryBrush}"/>
+        <TextBlock Name="StatusText" FontFamily="{DynamicResource PrimaryFont}" FontSize="11" TextWrapping="Wrap"
+                   Foreground="{DynamicResource TextMutedBrush}" IsVisible="False"/>
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+            <Button Name="CancelButton" Content="Not Now" Theme="{DynamicResource SecondaryButtonStyle}"/>
+            <Button Name="CopyButton" Content="Copy" Theme="{DynamicResource PrimaryButtonStyle}"/>
+        </StackPanel>
+    </StackPanel>
+</Window>

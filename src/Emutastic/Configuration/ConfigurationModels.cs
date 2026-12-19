@@ -92,6 +92,12 @@ namespace Emutastic.Configuration
         public string Xbox360ProfileName { get; set; } = "";
 
         /// <summary>
+        /// The copy from a standalone Xenia (profiles, saves, add-ons) was offered before an Xbox 360 game: it is
+        /// offered once; the Xbox 360 controls page can run it again.
+        /// </summary>
+        public bool Xbox360XeniaImportOffered { get; set; } = false;
+
+        /// <summary>
         /// Returns true if the AMD/Intel GPU compatibility mode should be
         /// active for HW OpenGL cores. Honors both the new generic flag
         /// and the legacy GameCube-only flag for back-compat.
