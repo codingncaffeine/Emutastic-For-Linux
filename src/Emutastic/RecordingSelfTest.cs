@@ -36,6 +36,7 @@ namespace Emutastic
                 Record(dir, "hd", 1920, 1080, expectW: 1920, expectH: 1080);
                 Record(dir, "small", 320, 240, expectW: 640, expectH: 480);
                 Record(dir, "every frame", 320, 240, expectW: 640, expectH: 480, picturesPerSecond: 60.0988);
+                Record(dir, "gpu read-back", 1920, 1080, expectW: 1920, expectH: 1080, gpuPath: true);
             }
             finally { try { Directory.Delete(dir, recursive: true); } catch { } }
             Console.WriteLine(_failed == 0 ? "=== PASS ===" : $"=== FAIL: {_failed} failed ===");
@@ -43,14 +44,18 @@ namespace Emutastic
         }
 
         private static void Record(string dir, string name, int w, int h, int expectW, int expectH,
-                                   double picturesPerSecond = 30.0)
+                                   double picturesPerSecond = 30.0, bool gpuPath = false)
         {
             const double seconds = 4.0;
             string output = Path.Combine(dir, name + ".mp4");
             var settings = new Services.RecordingEncodeSettings { Quality = "Medium", OutputScale = 2, Encoder = "Auto" };
             var rec = new Services.RecordingService();
             string? done = "pending";
-            string? err = rec.Start(output, w, h, 60.0, 48000, e => done = e, settings);
+            // The GPU path: RGBA rows from unmanaged memory, each handed over two frames after it was shown with the
+            // time it was shown (as the read-back ring delivers them).
+            string? err = rec.Start(output, w, h, 60.0, 48000, e => done = e, settings, gpuPath ? "rgba" : "bgra");
+            IntPtr native = gpuPath ? System.Runtime.InteropServices.Marshal.AllocHGlobal(w * h * 4) : IntPtr.Zero;
+            var shownAt = new System.Collections.Generic.Queue<(int Picture, long Ticks)>();
             Check($"{name}: recording starts", err == null, err);
             if (err != null) return;
 
@@ -64,8 +69,23 @@ namespace Emutastic
                 double ms = clock.Elapsed.TotalMilliseconds;
                 if (ms >= nextPicture * 1000.0 / picturesPerSecond)
                 {
-                    Array.Fill(frame, (byte)(pictures * 7));
-                    rec.QueueVideoFrame(frame, frame.Length);
+                    if (gpuPath)
+                    {
+                        shownAt.Enqueue((pictures, rec.NowTicks));
+                        if (shownAt.Count > 2)
+                        {
+                            var (_, ticks) = shownAt.Dequeue();
+                            // Pure red in RGBA byte order.
+                            for (int i = 0; i < frame.Length; i += 4) { frame[i] = 255; frame[i + 1] = 0; frame[i + 2] = 0; frame[i + 3] = 255; }
+                            System.Runtime.InteropServices.Marshal.Copy(frame, 0, native, frame.Length);
+                            rec.QueueVideoFrame(native, frame.Length, ticks);
+                        }
+                    }
+                    else
+                    {
+                        Array.Fill(frame, (byte)(pictures * 7));
+                        rec.QueueVideoFrame(frame, frame.Length);
+                    }
                     pictures++;
                     nextPicture++;
                 }
@@ -84,6 +104,7 @@ namespace Emutastic
             }
             rec.Stop();
             rec.EncodeTask?.Wait(TimeSpan.FromMinutes(2));
+            if (native != IntPtr.Zero) System.Runtime.InteropServices.Marshal.FreeHGlobal(native);
             Check($"{name}: saved", done == null && File.Exists(output), done);
             if (!File.Exists(output)) return;
 
@@ -109,6 +130,19 @@ namespace Emutastic
             Check($"{name}: as long as the recording (about {seconds * 60:F0} frames)", Math.Abs(frames - seconds * 60) <= 8,
                   $"{frames} frames from {pictures} pictures");
             Check($"{name}: sound as long as the recording", Math.Abs(audioSeconds - seconds) <= 0.2, $"{audioSeconds:F2} s");
+            if (gpuPath)
+            {
+                // One frame from the middle as raw RGB: red must stay red.
+                var psi = new ProcessStartInfo("ffmpeg", $"-v error -ss 2 -i \"{output}\" -frames:v 1 -vf scale=8:8 -f rawvideo -pix_fmt rgb24 -")
+                { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+                using var p = Process.Start(psi)!;
+                using var ms = new MemoryStream();
+                p.StandardOutput.BaseStream.CopyTo(ms);
+                p.WaitForExit(30_000);
+                byte[] px = ms.ToArray();
+                bool red = px.Length >= 3 && px[0] > 200 && px[1] < 60 && px[2] < 60;
+                Check($"{name}: RGBA frames keep their colors", red, px.Length >= 3 ? $"rgb {px[0]},{px[1]},{px[2]}" : "no frame");
+            }
             if (picturesPerSecond > 59)
                 Check($"{name}: a game drawing every frame records without repeats", rec.FramesRepeated <= 2,
                       $"{rec.FramesRepeated} repeated");

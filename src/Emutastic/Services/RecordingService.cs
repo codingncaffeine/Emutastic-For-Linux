@@ -124,6 +124,8 @@ namespace Emutastic.Services
             public RecordingEncodeSettings Settings { get; set; } = new();
             /// <summary>Encoded live: the video is in &lt;output&gt;.video.mkv, only the mux is left.</summary>
             public bool Live { get; set; }
+            /// <summary>The raw frames' byte order (ffmpeg's name).</summary>
+            public string PixelFormat { get; set; } = "bgra";
         }
 
         // A VAAPI submission to a broken GPU hangs in the KERNEL — no userspace timeout or
@@ -146,8 +148,10 @@ namespace Emutastic.Services
 
         /// <summary>Begin capturing. Returns null on success, else a user-facing error string.</summary>
         public string? Start(string outputPath, int width, int height, double fps, int sampleRate,
-                             Action<string?> onEncodeComplete, RecordingEncodeSettings settings)
+                             Action<string?> onEncodeComplete, RecordingEncodeSettings settings,
+                             string pixelFormat = "bgra")
         {
+            _pixelFormat = pixelFormat;
             if (IsRecording) return "Already recording";
             if (FindFfmpeg() == null) return "ffmpeg not found — install it (e.g. apt install ffmpeg)";
             if (width <= 0 || height <= 0) return "No frame yet — try again once the game is rendering";
@@ -179,7 +183,7 @@ namespace Emutastic.Services
             // Sidecar so RecoverInterrupted can finish this encode if we die mid-way. Best-effort.
             try
             {
-                var sc = new RecordingSidecar { Width = width, Height = height, Fps = fps, SampleRate = sampleRate, Settings = settings, Live = _live };
+                var sc = new RecordingSidecar { Width = width, Height = height, Fps = fps, SampleRate = sampleRate, Settings = settings, Live = _live, PixelFormat = _pixelFormat };
                 File.WriteAllText(outputPath + ".meta.json", JsonSerializer.Serialize(sc));
             }
             catch (Exception ex) { RecLog($"sidecar write failed: {ex.Message}"); }
@@ -214,15 +218,15 @@ namespace Emutastic.Services
             if (!q.TryAdd((buf, length, ticks))) { pool.Add(buf); _framesDropped++; }
         }
 
-        /// <summary>Emu thread: the same, from unmanaged memory (a GPU read-back).</summary>
-        public void QueueVideoFrame(IntPtr bgra, int length)
+        /// <summary>Emu thread: the same, from unmanaged memory (a GPU read-back that finishes a frame or two later),
+        /// placed at <paramref name="ticks"/>, the recording clock when the frame was shown.</summary>
+        public void QueueVideoFrame(IntPtr bgra, int length, long ticks)
         {
             var q = _videoQueue;
             var pool = _framePool;
             if (!IsRecording || q == null || pool == null || bgra == IntPtr.Zero) return;
             if (length != _frameBytes) { _framesDropped++; return; }
             if (!pool.TryTake(out var buf)) { _framesDropped++; return; }
-            long ticks = _elapsed.ElapsedTicks;
             System.Runtime.InteropServices.Marshal.Copy(bgra, buf, 0, length);
             if (!q.TryAdd((buf, length, ticks))) { pool.Add(buf); _framesDropped++; }
         }
@@ -324,7 +328,7 @@ namespace Emutastic.Services
                     ? $"-c:v libx264 -preset ultrafast -qp 0 -pix_fmt {pixFmt}"
                     : $"-c:v libx264 -preset veryfast -crf {crf} -pix_fmt {pixFmt}";
             string fpsArg = fps.ToString("0.######", System.Globalization.CultureInfo.InvariantCulture);
-            string args = $"-y -hide_banner -loglevel warning -f rawvideo -pixel_format bgra -video_size {width}x{height} " +
+            string args = $"-y -hide_banner -loglevel warning -f rawvideo -pixel_format {_pixelFormat} -video_size {width}x{height} " +
                           $"-framerate {fpsArg} -i - {codec} -an \"{_liveVideoPath}\"";
             RecLog($"live encode ({(nvenc ? "NVENC" : "x264")}): ffmpeg {args}");
             try
@@ -353,6 +357,11 @@ namespace Emutastic.Services
         }
 
         private bool _liveNvenc;
+        // The frames' byte order as ffmpeg names it: bgra from the CPU paths, rgba from a GPU read-back.
+        private string _pixelFormat = "bgra";
+
+        /// <summary>The recording clock now, for a frame queued later with the time it was shown.</summary>
+        public long NowTicks => _elapsed.ElapsedTicks;
         private static string NvencMarkerPath => Path.Combine(AppPaths.DataRoot, "nvenc-encode-unsafe.marker");
 
         private void AudioWriterLoop()
@@ -448,7 +457,7 @@ namespace Emutastic.Services
         private void EncodeAndMux()
         {
             string? error = EncodeAndMuxCore(_outputPath, _videoRawPath, _audioRawPath,
-                                             _width, _height, _fps, _sampleRate, _settings);
+                                             _width, _height, _fps, _sampleRate, _settings, _pixelFormat);
             Cleanup();
             _onComplete?.Invoke(error);
         }
@@ -516,7 +525,8 @@ namespace Emutastic.Services
                         sc.Settings.Encoder = "x264";
                         RecLog($"recovering interrupted recording: {outputPath}");
                         string? err = EncodeAndMuxCore(outputPath, videoRaw, audioRaw,
-                                                       sc.Width, sc.Height, sc.Fps, sc.SampleRate, sc.Settings);
+                                                       sc.Width, sc.Height, sc.Fps, sc.SampleRate, sc.Settings,
+                                                       sc.PixelFormat ?? "bgra");
                         RecLog(err == null ? $"recovered {outputPath}" : $"recovery failed: {err}");
                     }
                     catch (Exception ex) { RecLog($"recovery skipped {metaPath}: {ex.Message}"); }
@@ -528,7 +538,7 @@ namespace Emutastic.Services
 
         private static string? EncodeAndMuxCore(string outputPath, string videoRawPath, string audioRawPath,
                                                 int width, int height, double fps, int sampleRate,
-                                                RecordingEncodeSettings settings)
+                                                RecordingEncodeSettings settings, string pixelFormat = "bgra")
         {
             string tempMp4 = outputPath + ".enc.mp4";
             string sidecar = outputPath + ".meta.json";
@@ -585,7 +595,7 @@ namespace Emutastic.Services
                     ? $"-c:v h264_vaapi -qp {qp}"
                     : $"-c:v libx264 -preset {x264Preset} " + (lossless ? "-qp 0" : $"-crf {crf}") + $" -pix_fmt {pixFmtOut}";
                 string vaapiDev = useVaapi ? "-vaapi_device /dev/dri/renderD128 " : "";
-                string step1 = $"-y {vaapiDev}-f rawvideo -pixel_format bgra -video_size {width}x{height} " +
+                string step1 = $"-y {vaapiDev}-f rawvideo -pixel_format {pixelFormat} -video_size {width}x{height} " +
                                $"-framerate {fpsArg} -i \"{videoRawPath}\" -sws_flags neighbor -vf \"{vf}\" {codec} -an \"{tempMp4}\"";
                 RecLog($"encode ({(useVaapi ? "VAAPI" : "x264")}): ffmpeg {step1}");
 
@@ -607,7 +617,7 @@ namespace Emutastic.Services
                     {
                         // VAAPI can fail driver-side — retry on x264 rather than losing the recording.
                         RecLog("VAAPI encode failed — retrying with libx264 (VAAPI now blacklisted)");
-                        string sw = $"-y -f rawvideo -pixel_format bgra -video_size {width}x{height} " +
+                        string sw = $"-y -f rawvideo -pixel_format {pixelFormat} -video_size {width}x{height} " +
                                     $"-framerate {fpsArg} -i \"{videoRawPath}\" -sws_flags neighbor " +
                                     $"-vf \"scale={targetW}:{targetH}:flags=neighbor\" -c:v libx264 -preset {x264Preset} -crf {crf} -pix_fmt {pixFmtOut} -an \"{tempMp4}\"";
                         if (!RunFfmpeg(ffmpeg, sw, 300_000)) { error = "Video encode failed (see emulator-host.log)"; return error; }

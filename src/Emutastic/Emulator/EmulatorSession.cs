@@ -3071,6 +3071,9 @@ namespace Emutastic.Emulator
         // ── Recording (ported from upstream's ffmpeg path; Linux has no WGC — every core's frames
         //    already land here as packed BGRA, so the ffmpeg path covers all of them) ────────────────
         private Services.RecordingService? _recording;
+        // The recorder's GPU read-backs finish a frame or two later: each frame's shown time, by its id.
+        private ulong _recFrameId;
+        private readonly long[] _recFrameTicks = new long[8];
         public bool IsRecording => _recording?.IsRecording == true;
 
         /// <summary>F9 / HUD record button / cog "Record": start or stop the capture.</summary>
@@ -3106,7 +3109,7 @@ namespace Emutastic.Emulator
             var rec = new Services.RecordingService();
             string? err = rec.Start(outputPath, w, h, TargetFps, (int)Math.Round(_sampleRate),
                 error => ShowDiskMessage(error ?? "Recording saved to Recordings", error == null ? 4 : 6),
-                settings);
+                settings, _vk != IntPtr.Zero && _vkGpuPresent ? "rgba" : "bgra");
             if (err != null) { ShowDiskMessage(err, 5); return; }
             _recording = rec;
             ShowDiskMessage("Recording started — press F9 to stop", 4);
@@ -3873,8 +3876,13 @@ namespace Emutastic.Emulator
                         _vkReadBuf = Marshal.AllocHGlobal(rbytes);
                         _vkReadBytes = rbytes;
                     }
-                    if (Platform.WlVulkan.ReadBackScaled(_vk, _vkReadBuf, _vkReadBytes, vw, vh, rw, rh))
-                        rec.QueueVideoFrame(_vkReadBuf, rbytes);
+                    // Never waits for the GPU: the frame goes in, one the GPU finished since comes out, placed at the
+                    // time it was shown.
+                    ulong id = ++_recFrameId;
+                    _recFrameTicks[id % (ulong)_recFrameTicks.Length] = rec.NowTicks;
+                    if (Platform.WlVulkan.ReadBackAsync(_vk, _vkReadBuf, _vkReadBytes, vw, vh, rw, rh, id, out ulong doneId)
+                        && id - doneId < (ulong)_recFrameTicks.Length)
+                        rec.QueueVideoFrame(_vkReadBuf, rbytes, _recFrameTicks[doneId % (ulong)_recFrameTicks.Length]);
                     System.Threading.Interlocked.Increment(ref _frameCountSample);
                     return;
                 }
