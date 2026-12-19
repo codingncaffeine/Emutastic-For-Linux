@@ -1,5 +1,6 @@
 using System;
 using System.Buffers.Binary;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -125,12 +126,15 @@ namespace Emutastic
                     new[] { "Xbox", "SNES", "PS1", "GameCube", "Genesis" }.All(c =>
                         Services.ConsoleHandlers.ConsoleHandlerFactory.Create(c).NoSaveStatesReason == null));
                 Check("refresh scans files with no extension", RomService.GetExtensionsForConsole("Xbox 360").Contains(""));
+                Addons(dir);
             }
             finally
             {
                 try { Directory.Delete(dir, recursive: true); } catch { }
             }
 
+            int ai = Array.IndexOf(args, "--addon-install");
+            if (ai >= 0 && ai + 2 < args.Length) AddonInstall(args[ai + 1], args[(ai + 2)..]);
             int ix = Array.IndexOf(args, "--import-xenia");
             int dn = Array.IndexOf(args, "--dat-names");
             if (ix >= 0 && ix + 2 < args.Length) ImportXenia(args[ix + 1], args[ix + 2]);
@@ -426,9 +430,119 @@ namespace Emutastic
             return p;
         }
 
-        private static byte[] Package(string magic, uint contentType, uint titleId, string displayName, string titleName)
+        // The add-on manager's rules: which packages a game takes, what is installed, what lies near the game.
+        private static void Addons(string dir)
+        {
+            const uint title = 0x58410954, media = 0x11111111;
+            var game = new Xbox360Addons.GameKey(title, media, "Sample Game");
+            string root = Path.Combine(dir, "addons");
+            string lib = Path.Combine(root, "library", "Sample Game");
+            string titleDir = Path.Combine(lib, title.ToString("X8"));
+            Directory.CreateDirectory(Path.Combine(titleDir, "000D0000"));
+            Directory.CreateDirectory(Path.Combine(titleDir, "00000002"));
+            string gamePkg = Write(Path.Combine(titleDir, "000D0000"), "GAMEPKG", Package("LIVE", Xbox360Content.ContentArcade, title, "Sample Game", "Sample Game", media, 1));
+            string dlc = Write(Path.Combine(titleDir, "00000002"), "DLCPKG", Package("LIVE", Xbox360Content.ContentDlc, title, "Extra Pack", "Sample Game"));
+            string otherDlc = Write(lib, "OTHERDLC", Package("LIVE", Xbox360Content.ContentDlc, 0x4D5307E6, "Map Pack", "Other Game"));
+            string zipPath = Path.Combine(lib, "Sample Game Updates.zip");
+            using (var zip = System.IO.Compression.ZipFile.Open(zipPath, System.IO.Compression.ZipArchiveMode.Create))
+            {
+                foreach (var (name, bytes) in new[] {
+                    ("pkgs/TU3", Package("CON ", Xbox360Content.ContentTitleUpdate, title, "Title Update 3", "Sample Game", media, 3)),
+                    ("pkgs/TUOTHER", Package("CON ", Xbox360Content.ContentTitleUpdate, title, "Title Update JP", "Sample Game", 0x22222222, 4)),
+                    ("readme.txt", Encoding.ASCII.GetBytes("text")) })
+                {
+                    using var s = zip.CreateEntry(name).Open();
+                    s.Write(bytes);
+                }
+            }
+            var found = Xbox360Addons.Find(new[] { lib });
+            Check("add-ons: a folder is searched, zips opened, other files left out",
+                found.Count == 5 && found.Count(f => f.ZipEntry != null) == 2, string.Join(", ", found.Select(f => f.FileName)));
+            Xbox360Addons.Candidate Get(string name) => found.First(f => f.FileName == name);
+            Check("add-ons: the game's DLC is taken", Xbox360Addons.Refusal(Get("DLCPKG"), game, new List<Xbox360Addons.Installed>()) == null);
+            string? other = Xbox360Addons.Refusal(Get("OTHERDLC"), game, new List<Xbox360Addons.Installed>());
+            Check("add-ons: another game's DLC is refused, naming that game", other != null && other.Contains("\"Other Game\"") && other.Contains("\"Sample Game\""), other);
+            Check("add-ons: a game package is refused", Xbox360Addons.Refusal(Get("GAMEPKG"), game, new List<Xbox360Addons.Installed>())?.Contains("game") == true);
+            string? edition = Xbox360Addons.Refusal(Get("TUOTHER"), game, new List<Xbox360Addons.Installed>());
+            Check("add-ons: a title update for another edition is refused", edition?.Contains("another edition") == true, edition);
+            Check("add-ons: the title update for this edition is taken", Xbox360Addons.Refusal(Get("TU3"), game, new List<Xbox360Addons.Installed>()) == null);
+            Check("add-ons: an unknown media ID does not refuse a title update",
+                Xbox360Addons.Refusal(Get("TUOTHER"), game with { MediaId = 0 }, new List<Xbox360Addons.Installed>()) == null);
+
+            // Installed: Xenia's layout, content/<profile>/<title>/<type>/<file> with headers under Headers/.
+            string storage = Path.Combine(root, "storage");
+            string shared = Path.Combine(storage, "content", "0000000000000000", title.ToString("X8"));
+            Directory.CreateDirectory(Path.Combine(shared, "000B0000"));
+            Directory.CreateDirectory(Path.Combine(shared, "00000002"));
+            Directory.CreateDirectory(Path.Combine(shared, "Headers", "000B0000"));
+            string tu2 = Write(Path.Combine(shared, "000B0000"), "TU2", Package("CON ", Xbox360Content.ContentTitleUpdate, title, "Title Update 2", "Sample Game", media, 2));
+            string tu2Header = Write(Path.Combine(shared, "Headers", "000B0000"), "TU2.header", new byte[16]);
+            File.Copy(dlc, Path.Combine(shared, "00000002", "DLCPKG"));
+            var installed = Xbox360Addons.List(title, storage);
+            Check("add-ons: the installed list reads DLC and the title update",
+                installed.Count == 2 && installed[0].Name == "Extra Pack" && installed[1].ContentType == Xbox360Content.ContentTitleUpdate
+                && installed[1].Version == 2, string.Join(", ", installed.Select(i => i.Name)));
+            Check("add-ons: an installed package is not offered again",
+                Xbox360Addons.Refusal(Get("DLCPKG"), game, installed) == "Installed already.");
+            var older = Xbox360Addons.Refusal(new Xbox360Addons.Candidate(tu2, null,
+                Xbox360Content.ReadPackage(tu2)! with { Version = 1 }, 1), game, installed);
+            Check("add-ons: an older title update than the installed one is refused", older?.Contains("newer title update") == true, older);
+            Check("add-ons: a newer title update replaces the installed one",
+                Xbox360Addons.ReplacedBy(Get("TU3"), installed).Select(i => i.Path).SequenceEqual(new[] { tu2 }));
+            var near = Xbox360Addons.FoundNear(gamePkg, game, installed);
+            Check("add-ons: near the game = its add-ons in its folder, not installed yet (not the game, not another game's)",
+                near.Select(n => n.FileName).OrderBy(n => n).SequenceEqual(new[] { "TU3", "TUOTHER" }),
+                string.Join(", ", near.Select(n => n.FileName)));
+            Xbox360Addons.Remove(installed[1]);
+            Check("add-ons: removing deletes the package and its header", !File.Exists(tu2) && !File.Exists(tu2Header));
+
+            var result = new Xbox360AddonInstall.Result(new List<(Xbox360Addons.Candidate, string)>(),
+                new List<(Xbox360Addons.Candidate, string)> { (Get("OTHERDLC"), "this add-on is for \"Other Game\", not \"Sample Game\".") }, false);
+            Check("add-ons: a refusal's status line names the add-on and why",
+                result.StatusLine("Sample Game") == "\"Map Pack\" not installed: this add-on is for \"Other Game\", not \"Sample Game\".", result.StatusLine("Sample Game"));
+            Xbox360Addons.Progress? p = null; Xbox360Addons.Outcome? o = null, f = null;
+            Xbox360Addons.ParseLine(Xbox360Addons.ProgressLine(1, 50, 100), 0, x => p = x, _ => { });
+            Xbox360Addons.ParseLine(Xbox360Addons.OutcomeLine(0, "/a b/c", null), 0, _ => { }, x => o = x);
+            Xbox360Addons.ParseLine(Xbox360Addons.OutcomeLine(2, null, "no \"room\""), 0, _ => { }, x => f = x);
+            Check("add-ons: installer lines read back", p == new Xbox360Addons.Progress(1, 50, 100)
+                && o == new Xbox360Addons.Outcome(0, "/a b/c", null) && f == new Xbox360Addons.Outcome(2, null, "no \"room\""));
+        }
+
+        // `--addon-install CORE PACKAGE...`: the real installer (the child process and the core) into a temporary
+        // storage folder, then the installed list and a removal.
+        private static void AddonInstall(string core, string[] packages)
+        {
+            string storage = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "emutastic-addon-test-" + Environment.ProcessId);
+            try
+            {
+                var progress = 0;
+                var outcomes = Xbox360Addons.InstallInChildAsync(core, storage, packages, _ => progress++).GetAwaiter().GetResult();
+                foreach (var o in outcomes.OrderBy(o => o.Index))
+                    Console.WriteLine($"  [{o.Index}] {packages[o.Index]}: {(o.Error == null ? "installed at " + o.Where : "not installed: " + o.Error)}");
+                Check("real install: every package answered", outcomes.Count == packages.Length);
+                Check("real install: progress reported", progress > 0, progress.ToString());
+                var ok = outcomes.Where(o => o.Error == null).ToList();
+                Check("real install: installed files exist", ok.All(o => File.Exists(o.Where!)));
+                foreach (uint t in ok.Select(o => Xbox360Content.ReadPackage(o.Where!)!.TitleId).Distinct().ToList())
+                {
+                    var list = Xbox360Addons.List(t, storage);
+                    Console.WriteLine($"  installed for {t:X8}: {string.Join(", ", list.Select(i => $"{i.Kind} \"{i.Name}\" {i.Bytes} bytes"))}");
+                    // Games installed this way are not add-ons and are not listed.
+                    Check($"real install: listed for {t:X8}", list.Count == ok.Count(o => Xbox360Content.ReadPackage(o.Where!) is { } i
+                        && i.TitleId == t && i.ContentType is Xbox360Content.ContentDlc or Xbox360Content.ContentTitleUpdate));
+                    foreach (var i in list) Xbox360Addons.Remove(i);
+                    Check($"real install: removed for {t:X8}", Xbox360Addons.List(t, storage).Count == 0);
+                }
+            }
+            finally { try { Directory.Delete(storage, recursive: true); } catch { } }
+        }
+
+        private static byte[] Package(string magic, uint contentType, uint titleId, string displayName, string titleName,
+                                      uint mediaId = 0, uint version = 0)
         {
             var h = new byte[0x2000];
+            BinaryPrimitives.WriteUInt32BigEndian(h.AsSpan(0x354), mediaId);
+            BinaryPrimitives.WriteUInt32BigEndian(h.AsSpan(0x358), version);
             Encoding.ASCII.GetBytes(magic).CopyTo(h, 0);
             BinaryPrimitives.WriteUInt32BigEndian(h.AsSpan(0x344), contentType);
             BinaryPrimitives.WriteUInt32BigEndian(h.AsSpan(0x360), titleId);

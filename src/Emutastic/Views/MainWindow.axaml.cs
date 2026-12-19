@@ -1124,6 +1124,13 @@ public partial class MainWindow : Window
                 if (Environment.GetEnvironmentVariable("EMUTASTIC_TEST_LAUNCH") is { Length: > 0 } launchTitle
                     && _db!.GetAllGames().FirstOrDefault(g => g.Title?.Contains(launchTitle, StringComparison.OrdinalIgnoreCase) == true) is Game testGame)
                     LaunchGame(testGame);
+                // Test hook: EMUTASTIC_TEST_ADDONS=<title> opens that game's Add-ons window (after
+                // EMUTASTIC_TEST_ADDONS_DELAY seconds, so a launched game can be running), adds the
+                // '|'-separated EMUTASTIC_TEST_ADDONS_ADD paths as a drop does, and writes what the window and
+                // the status bar show to EMUTASTIC_TEST_ADDONS_REPORT (with a picture of the window beside it).
+                if (Environment.GetEnvironmentVariable("EMUTASTIC_TEST_ADDONS") is { Length: > 0 } addonsTitle
+                    && _db!.GetAllGames().FirstOrDefault(g => g.Title?.Contains(addonsTitle, StringComparison.OrdinalIgnoreCase) == true) is Game addonsGame)
+                    RunGuarded(() => TestAddonsAsync(addonsGame));
             });
         });
     }
@@ -1497,8 +1504,73 @@ public partial class MainWindow : Window
         var items = e.DataTransfer.TryGetFiles();
         if (items == null) return;
         var paths = items.Select(i => i.TryGetLocalPath()).Where(p => !string.IsNullOrEmpty(p)).Cast<string>().ToList();
-        if (paths.Count > 0) _importer?.ImportFilesAsync(paths, ImportConsoleHint());
         e.Handled = true;
+        if (paths.Count == 0) return;
+        // Dropped onto an Xbox 360 game: its add-ons are installed for it instead of imported.
+        var node = e.Source as Control;
+        while (node != null && node.DataContext is not Game) node = node.Parent as Control;
+        if (node?.DataContext is Game target
+            && string.Equals(target.Console, Services.Xbox360Profile.ConsoleName, StringComparison.OrdinalIgnoreCase))
+        {
+            RunGuarded(() => InstallDroppedAddonsAsync(target, paths));
+            return;
+        }
+        _importer?.ImportFilesAsync(paths, ImportConsoleHint());
+    }
+
+    private async Task TestAddonsAsync(Game game)
+    {
+        string report = Environment.GetEnvironmentVariable("EMUTASTIC_TEST_ADDONS_REPORT") ?? "addons-report.txt";
+        var lines = new List<string>();
+        if (int.TryParse(Environment.GetEnvironmentVariable("EMUTASTIC_TEST_ADDONS_DELAY"), out int delay))
+            await Task.Delay(TimeSpan.FromSeconds(delay));
+        lines.Add($"game running: {Services.GameHostLauncher.IsRunning(game.Id)}");
+        var win = new Xbox360AddonsWindow(game, _coreManager?.GetCorePathForGame(game) ?? "", AddonStatus);
+        win.Show(this);
+        await win.FirstLoad;
+        lines.Add("--- opened ---");
+        lines.Add(win.Describe());
+        if (Environment.GetEnvironmentVariable("EMUTASTIC_TEST_ADDONS_ADD") is { Length: > 0 } add)
+        {
+            await win.TestAddAsync(add.Split('|'));
+            lines.Add("--- after adding ---");
+            lines.Add(win.Describe());
+        }
+        lines.Add("--- status bar ---");
+        lines.Add(_vm?.NotificationText ?? "");
+        await Task.Delay(300);
+        try
+        {
+            var size = new PixelSize((int)Math.Max(1, win.Bounds.Width), (int)Math.Max(1, win.Bounds.Height));
+            using var bitmap = new Avalonia.Media.Imaging.RenderTargetBitmap(size);
+            bitmap.Render(win);
+            bitmap.Save(Path.ChangeExtension(report, ".png"), Avalonia.Media.Imaging.PngBitmapEncoderOptions.Default);
+        }
+        catch (Exception ex) { lines.Add("picture: " + ex.Message); }
+        File.WriteAllLines(report, lines);
+        lines.Add("--- done ---");
+        File.WriteAllLines(report, lines);
+    }
+
+    // The library's status bar, where an add-on install says what went in and why anything did not.
+    private void AddonStatus(string line) => _vm?.SetStatus(line, 8000);
+
+    private async Task InstallDroppedAddonsAsync(Game game, List<string> paths)
+    {
+        var found = await Task.Run(() => Services.Xbox360Addons.Find(paths));
+        // Nothing but games (or other files): an ordinary import.
+        if (found.Count == 0 || found.All(f => f.Info.IsGame))
+        {
+            _importer?.ImportFilesAsync(paths, ImportConsoleHint());
+            return;
+        }
+        string rom = game.RomPath ?? "", title = game.Title ?? "";
+        var key = await Task.Run(() => Services.Xbox360Addons.KeyFor(rom, title));
+        if (key == null) { AddonStatus($"Add-ons not installed: the title ID of \"{title}\" cannot be read."); return; }
+        AddonStatus($"Installing {found.Count} add-on{(found.Count == 1 ? "" : "s")} for \"{title}\"…");
+        string corePath = _coreManager?.GetCorePathForGame(game) ?? "";
+        var result = await Services.Xbox360AddonInstall.InstallAsync(game, key, corePath, found, null, System.Threading.CancellationToken.None);
+        AddonStatus(result.StatusLine(title) ?? $"Nothing to install for \"{title}\".");
     }
 
     // ── Context menu (game card) ─────────────────────────────────────────────
@@ -1929,6 +2001,11 @@ public partial class MainWindow : Window
                 if (done != null) _vm!.SetStatus(done, autoClear: true);
             })));
         }
+
+        // Xbox 360: DLC and title updates (also by dropping them onto the game).
+        if (string.Equals(game.Console, Services.Xbox360Profile.ConsoleName, StringComparison.OrdinalIgnoreCase))
+            items.Add(MenuAction("📦  Add-ons…", () => RunGuarded(() =>
+                new Xbox360AddonsWindow(game, _coreManager?.GetCorePathForGame(game) ?? "", AddonStatus).ShowDialog(this))));
 
         // ── Play Save State submenu (first 10, newest first — matches upstream) ──
         var saveStateItem = new MenuItem { Header = "⏱  Play Save State" };

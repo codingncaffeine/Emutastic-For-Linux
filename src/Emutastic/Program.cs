@@ -76,6 +76,13 @@ sealed class Program
         // Separate game process (Branch B): runs the SDL-GL game window with NO Avalonia in this process
         // (Avalonia + SDL-GL in one process hangs after present #1). Exit code propagates to the parent
         // supervisor for crash detection. See docs/gl-present-phase1-host-process-design.md.
+        // The Xbox 360 add-on installer (Xenia's, in the core) run apart from the library app:
+        // `Emutastic --xbox360-install [--portable] CORE STORAGE PACKAGE...` (Services/Xbox360Addons).
+        if (args.Length >= 1 && args[0] == "--xbox360-install")
+        {
+            Environment.Exit(Emutastic.Services.Xbox360Addons.RunChild(args[1..].Where(a => a != "--portable").ToArray()));
+            return;
+        }
         if (args.Length >= 1 && args[0] == "--game-host")
         {
             Environment.Exit(Emutastic.GameHost.Run(args));

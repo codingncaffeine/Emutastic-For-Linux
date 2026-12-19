@@ -3152,6 +3152,30 @@ namespace Emutastic.Emulator
             RomPath = _romPath,
         };
 
+        /// <summary>
+        /// Xbox 360 add-ons sent by the library's add-on page while the game runs: installed by the running core (Xenia
+        /// tells the game new content arrived), on a thread of their own; each protocol line goes back to the library as
+        /// "xbox360-install &lt;request&gt; &lt;line&gt;".
+        /// </summary>
+        public void InstallXbox360Addons(string request, IReadOnlyList<string> packages)
+        {
+            IntPtr core = _core?.Handle ?? IntPtr.Zero;
+            var emit = EmitHostCommand;
+            if (emit == null) return;
+            var thread = new Thread(() =>
+            {
+                if (core == IntPtr.Zero)
+                {
+                    for (int i = 0; i < packages.Count; i++)
+                        emit($"xbox360-install {request} {Services.Xbox360Addons.OutcomeLine(i, null, "The game is not running.")}");
+                    return;
+                }
+                Services.Xbox360Addons.InstallWithCore(core, Services.Xbox360Addons.StorageRoot(), packages,
+                    line => emit($"xbox360-install {request} {line}"), close: false);
+            }) { IsBackground = true, Name = "Xbox360AddonInstall" };
+            thread.Start();
+        }
+
         /// <summary>Load this game's cheats from disk and queue an apply (boot + reload-cheats).</summary>
         public void ReloadCheats()
         {

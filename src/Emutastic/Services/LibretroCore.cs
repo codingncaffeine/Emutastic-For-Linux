@@ -178,6 +178,8 @@ namespace Emutastic.Services
     public class LibretroCore : IDisposable
     {
         private IntPtr _handle;
+        /// <summary>The loaded core library (for a core's own exports beyond libretro's), or zero.</summary>
+        public IntPtr Handle => _handle;
         private IntPtr _gamePathPtr = IntPtr.Zero;
         private IntPtr _gameDataPtr = IntPtr.Zero;
         private readonly string _corePath;

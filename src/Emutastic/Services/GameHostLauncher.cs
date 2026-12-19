@@ -48,6 +48,16 @@ namespace Emutastic.Services
         // of the command channel; e.g. "reload-cheats" after the cheat editor saves).
         private static readonly System.Collections.Concurrent.ConcurrentDictionary<int, Process> _liveHosts = new();
 
+        /// <summary>Every host command line, with its game (null for a host launched without one), on the UI thread.
+        /// Unlike the single-handler actions above, any number of listeners may subscribe.</summary>
+        public static event Action<Models.Game?, string, string>? HostCommandReceived;
+
+        /// <summary>Raised on the UI thread when a game's host process has ended.</summary>
+        public static event Action<int>? HostEnded;
+
+        /// <summary>True while a game host runs <paramref name="gameId"/>.</summary>
+        public static bool IsRunning(int gameId) => _liveHosts.ContainsKey(gameId);
+
         /// <summary>Send one protocol line to the running host for <paramref name="gameId"/> (no-op if gone).</summary>
         public static void SendToHost(int gameId, string line)
         {
@@ -269,6 +279,7 @@ namespace Emutastic.Services
                         {
                             OnHostCommand?.Invoke(verb, arg);
                             if (game != null) OnHostCommandForGame?.Invoke(game, verb, arg);
+                            HostCommandReceived?.Invoke(game, verb, arg);
                         });
                     }
                 }
@@ -288,7 +299,12 @@ namespace Emutastic.Services
                 finally
                 {
                     try { File.Delete(results); } catch { }
-                    if (game != null) _liveHosts.TryRemove(game.Id, out _);
+                    if (game != null)
+                    {
+                        _liveHosts.TryRemove(game.Id, out _);
+                        int endedId = game.Id;
+                        Dispatcher.UIThread.Post(() => HostEnded?.Invoke(endedId));
+                    }
                     if (Interlocked.Decrement(ref _active) == 0) EmulatorSession.ExternalGameActive = false;
                     // Disarm the periodic uploader; the on-close upload below covers this
                     // session's final state. (A launch always re-arms, so the rare

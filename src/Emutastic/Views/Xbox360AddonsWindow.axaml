@@ -1,0 +1,34 @@
+<Window xmlns="https://github.com/avaloniaui"
+        Icon="/Assets/banners and icons/emutastic-logo.png"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="Emutastic.Views.Xbox360AddonsWindow"
+        x:CompileBindings="False"
+        Width="620" Height="600" MinWidth="480" MinHeight="420"
+        WindowStartupLocation="CenterOwner" DragDrop.AllowDrop="True"
+        Background="{DynamicResource BgPrimaryBrush}"
+        Title="Add-ons">
+    <Grid Margin="20" RowDefinitions="Auto,Auto,Auto,*,Auto,Auto,Auto">
+        <TextBlock Grid.Row="0" Name="HeaderTitle" Text="Add-ons" FontFamily="{DynamicResource PrimaryFont}" FontSize="15"
+                   FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+        <TextBlock Grid.Row="1" Name="HeaderInfo" TextWrapping="Wrap" Margin="0,4,0,10" FontSize="12"
+                   Foreground="{DynamicResource TextSecondaryBrush}"/>
+        <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="8" Margin="0,0,0,10">
+            <Button Name="AddFilesBtn" Content="Add files or zips…" Theme="{DynamicResource SecondaryButtonStyle}"/>
+            <Button Name="AddFolderBtn" Content="Add a folder…" Theme="{DynamicResource SecondaryButtonStyle}"/>
+            <Button Name="InstallFoundBtn" Content="Install all found" Theme="{DynamicResource PrimaryButtonStyle}" IsVisible="False"/>
+        </StackPanel>
+        <Border Grid.Row="3" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="0,1,0,1">
+            <ScrollViewer VerticalScrollBarVisibility="Auto">
+                <StackPanel Name="Lists" Margin="0,6,0,6" Spacing="4"/>
+            </ScrollViewer>
+        </Border>
+        <ProgressBar Grid.Row="4" Name="Progress" Minimum="0" Maximum="1" Height="6" Margin="0,10,0,0" IsVisible="False"/>
+        <TextBlock Grid.Row="5" Name="StatusText" TextWrapping="Wrap" Margin="0,8,0,0" FontSize="12"
+                   Foreground="{DynamicResource TextSecondaryBrush}"/>
+        <Grid Grid.Row="6" ColumnDefinitions="*,Auto" Margin="0,10,0,0">
+            <TextBlock Text="Drop packages, folders or zips here." VerticalAlignment="Center" FontSize="12"
+                       Foreground="{DynamicResource TextMutedBrush}"/>
+            <Button Grid.Column="1" Name="CloseBtn" Content="Close" Theme="{DynamicResource SecondaryButtonStyle}"/>
+        </Grid>
+    </Grid>
+</Window>

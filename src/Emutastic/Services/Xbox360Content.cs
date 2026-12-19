@@ -18,7 +18,8 @@ namespace Emutastic.Services
         public const uint ContentDlc = 0x00000002;
         public const uint ContentTitleUpdate = 0x000B0000;
 
-        public sealed record PackageInfo(uint ContentType, uint TitleId, string DisplayName, string TitleName)
+        public sealed record PackageInfo(uint ContentType, uint TitleId, string DisplayName, string TitleName,
+                                         uint MediaId = 0, uint Version = 0)
         {
             public bool IsGame => ContentType is ContentArcade or ContentGamesOnDemand;
             /// <summary>The name to show: the package's display name, else its title's name.</summary>
@@ -82,7 +83,8 @@ namespace Emutastic.Services
             catch (InvalidDataException) { return null; }
         }
 
-        private static PackageInfo? ReadPackage(Stream stream)
+        /// <summary>The package header at the start of a stream, or null when it is not one.</summary>
+        public static PackageInfo? ReadPackage(Stream stream)
         {
             var header = new byte[0x1712];
             int got = 0;
@@ -92,11 +94,22 @@ namespace Emutastic.Services
                 if (n <= 0) return null;
                 got += n;
             }
+            return ReadPackageHeader(header);
+        }
+
+        /// <summary>A package header from its first 0x1712 bytes, or null when they are not one.</summary>
+        public static PackageInfo? ReadPackageHeader(byte[] header)
+        {
+            if (header.Length < 0x1712) return null;
             string magic = Encoding.ASCII.GetString(header, 0, 4);
             if (magic != "CON " && magic != "LIVE" && magic != "PIRS") return null;
             uint contentType = BinaryPrimitives.ReadUInt32BigEndian(header.AsSpan(0x344));
             uint titleId = BinaryPrimitives.ReadUInt32BigEndian(header.AsSpan(0x360));
-            return new PackageInfo(contentType, titleId, Utf16Name(header, 0x411), Utf16Name(header, 0x1691));
+            // The execution info: media ID, version, base version, title ID.
+            uint mediaId = BinaryPrimitives.ReadUInt32BigEndian(header.AsSpan(0x354));
+            uint version = BinaryPrimitives.ReadUInt32BigEndian(header.AsSpan(0x358));
+            return new PackageInfo(contentType, titleId, Utf16Name(header, 0x411), Utf16Name(header, 0x1691),
+                                   mediaId, version);
         }
 
         /// <summary>What a content type is, in words.</summary>
@@ -137,14 +150,20 @@ namespace Emutastic.Services
         /// The title ID of an Xbox 360 game or add-on: from a package's header, or from the execution info in the
         /// header of default.xex (inside a disc image's root, or the file itself). Null when there is none to read.
         /// </summary>
-        public static uint? TitleId(string path)
+        public static uint? TitleId(string path) => Execution(path)?.TitleId;
+
+        /// <summary>
+        /// The title ID and media ID (which edition of the game, the key its title updates are made for) of an Xbox 360
+        /// game or add-on, read as <see cref="TitleId"/> reads it. Null when there is none to read.
+        /// </summary>
+        public static (uint TitleId, uint MediaId)? Execution(string path)
         {
             try
             {
                 string ext = Path.GetExtension(path);
-                if (ext.Length == 0) return ReadPackage(path)?.TitleId;
+                if (ext.Length == 0) return ReadPackage(path) is { } package ? (package.TitleId, package.MediaId) : null;
                 using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-                if (ext.Equals(".xex", StringComparison.OrdinalIgnoreCase)) return XexTitleId(fs, 0);
+                if (ext.Equals(".xex", StringComparison.OrdinalIgnoreCase)) return XexExecution(fs, 0);
                 if (!ext.Equals(".iso", StringComparison.OrdinalIgnoreCase)) return null;
                 foreach (long at in new[] { Xgd2Descriptor, Xgd3Descriptor, PartitionOnlyDescriptor })
                 {
@@ -163,7 +182,7 @@ namespace Emutastic.Services
                     int name = IndexOfIgnoreCase(table, "\u000Bdefault.xex");
                     if (name < 9) return null;
                     uint xexSector = BinaryPrimitives.ReadUInt32LittleEndian(table.AsSpan(name - 9));
-                    return XexTitleId(fs, partition + (long)xexSector * 2048);
+                    return XexExecution(fs, partition + (long)xexSector * 2048);
                 }
                 return null;
             }
@@ -172,8 +191,8 @@ namespace Emutastic.Services
         }
 
         // The XEX2 header lists optional headers as (key, value) pairs; the execution info (key 0x00040006) holds
-        // the title ID 12 bytes in. Big-endian throughout.
-        private static uint? XexTitleId(FileStream fs, long xexStart)
+        // the media ID first and the title ID 12 bytes in. Big-endian throughout.
+        private static (uint TitleId, uint MediaId)? XexExecution(FileStream fs, long xexStart)
         {
             var header = new byte[0x1000];
             fs.Seek(xexStart, SeekOrigin.Begin);
@@ -188,7 +207,7 @@ namespace Emutastic.Services
                 Span<byte> info = stackalloc byte[16];
                 fs.Seek(xexStart + offset, SeekOrigin.Begin);
                 if (fs.Read(info) != info.Length) return null;
-                return BinaryPrimitives.ReadUInt32BigEndian(info[12..]);
+                return (BinaryPrimitives.ReadUInt32BigEndian(info[12..]), BinaryPrimitives.ReadUInt32BigEndian(info));
             }
             return null;
         }

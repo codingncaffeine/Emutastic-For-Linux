@@ -206,6 +206,17 @@ namespace Emutastic
                                     Trace.WriteLine("[Host] parent requested cheat reload");
                                     session.ReloadCheats();
                                     break;
+                                case string l when l.StartsWith("xbox360-install ", StringComparison.Ordinal):
+                                    // {"request":"…","paths":[…]}: add-ons installed into the running game.
+                                    try
+                                    {
+                                        var doc = System.Text.Json.JsonDocument.Parse(l.Substring("xbox360-install ".Length));
+                                        var paths = new System.Collections.Generic.List<string>();
+                                        foreach (var p in doc.RootElement.GetProperty("paths").EnumerateArray()) paths.Add(p.GetString() ?? "");
+                                        session.InstallXbox360Addons(doc.RootElement.GetProperty("request").GetString() ?? "", paths);
+                                    }
+                                    catch (Exception ex) { Trace.WriteLine($"[Host] xbox360-install parse failed: {ex.Message}"); }
+                                    break;
                                 case "reload-input":
                                     Trace.WriteLine("[Host] parent requested input reload");
                                     session.ReloadInputConfig();

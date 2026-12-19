@@ -622,7 +622,7 @@ namespace Emutastic.Services
             }
             StatusChanged?.Invoke($"Xbox 360: {addOns.Count} add-ons ({dlc} DLC, {updates} title updates) for {byTitle.Count} games"
                 + (matched < byTitle.Count ? $", {byTitle.Count - matched} of them for games not in this folder" : "")
-                + " — not games; the add-on manager will install them");
+                + " — not games: install them from each game's Add-ons (right-click the game, or drop them onto it)");
         }
 
         private static bool IsMameSamplesFile(string filePath)
