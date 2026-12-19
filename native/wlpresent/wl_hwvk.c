@@ -91,6 +91,7 @@ typedef struct {
     int sync_pending[2];
     unsigned sync_index;
     VkImage handed;                 // set_image's, for this frame
+    VkFormat handed_format;         // its format (the read-back swaps R and B for an RGBA one)
     VkCommandPool pool;
     wlvk_slot slots[WLVK_SLOTS];
     uint64_t seq;
@@ -136,6 +137,7 @@ static void cb_unlock(void *h) { pthread_mutex_unlock(&((wlvk *)h)->qlock); }
 static void cb_set_image(void *h, const struct retro_vulkan_image *image, uint32_t n, const VkSemaphore *s, uint32_t q) {
     (void)n; (void)s; (void)q;
     ((wlvk *)h)->handed = image ? image->create_info.image : VK_NULL_HANDLE;
+    ((wlvk *)h)->handed_format = image ? image->create_info.format : VK_FORMAT_UNDEFINED;
 }
 static uint32_t cb_get_sync_index(void *h) { return ((wlvk *)h)->sync_index; }
 static uint32_t cb_get_sync_index_mask(void *h) { (void)h; return 3u; }
@@ -509,7 +511,24 @@ int wlvk_readback(void *h, void *xrgb, int max_bytes, int *w, int *hh) {
     submit(v, &si, v->rb_fence);
     v->vkWaitForFences(v->dev, 1, &v->rb_fence, VK_TRUE, UINT64_MAX);
     v->vkResetFences(v->dev, 1, &v->rb_fence);
-    memcpy(xrgb, v->rb_map, (size_t)bytes);
+    switch (v->handed_format) {
+    case VK_FORMAT_R8G8B8A8_UNORM:
+    case VK_FORMAT_R8G8B8A8_SRGB: {
+        // RGBA rows to the BGRX ones the CPU path draws.
+        const uint8_t *s = v->rb_map;
+        uint8_t *d = xrgb;
+        for (VkDeviceSize i = 0; i < bytes; i += 4) {
+            d[i] = s[i + 2];
+            d[i + 1] = s[i + 1];
+            d[i + 2] = s[i];
+            d[i + 3] = s[i + 3];
+        }
+        break;
+    }
+    default:
+        memcpy(xrgb, v->rb_map, (size_t)bytes);  // BGRA, as Midway Verdant hands it
+        break;
+    }
     return 1;
 }
 
