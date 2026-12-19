@@ -1,4 +1,6 @@
 using System.Collections.Generic;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
 
 namespace Emutastic.Services.ConsoleHandlers
 {
@@ -24,6 +26,21 @@ namespace Emutastic.Services.ConsoleHandlers
         {
             for (uint port = 0; port < 4; port++)
                 core.SetControllerPortDevice(port, RETRO_DEVICE_JOYPAD);
+        }
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        [return: MarshalAs(UnmanagedType.I1)]
+        private delegate bool SetProfileNameFn([MarshalAs(UnmanagedType.LPUTF8Str)] string name);
+
+        // Player 1's profile name (Xbox360Profile): the core signs that profile in, makes it, or renames player 1's
+        // profile to it, as the game loads.
+        public override void OnCoreInitialized(LibretroCore core)
+        {
+            string name = Xbox360Profile.Current;
+            if (Xbox360Profile.Problem(name) != null) return;   // none chosen: the core's own "Player"
+            var set = core.GetOptionalExport<SetProfileNameFn>("xfe_set_profile_name");
+            if (set == null) { Trace.WriteLine("[Xbox 360] the core has no xfe_set_profile_name"); return; }
+            Trace.WriteLine($"[Xbox 360] profile name \"{name}\": {(set(name) ? "set" : "refused by the core")}");
         }
 
         // Read when the next game starts: the emulator's render targets are made at that scale.

@@ -643,6 +643,45 @@
         </Style>
     </ControlTheme>
 
+    <!-- ── THEMED TEXTBOX (dialogs, Preferences panels) ──
+         The stock Fluent TextBox swaps to its own focus colors (a black box in every theme, so
+         dark text on Light is unreadable); this keeps the theme's colors in every state, with the
+         accent border on focus as DarkComboBox has. -->
+    <ControlTheme x:Key="PrefTextBox" TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
+        <Setter Property="Background" Value="{DynamicResource BgTertiaryBrush}"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource BorderNormalBrush}"/>
+        <Setter Property="CaretBrush" Value="{DynamicResource TextPrimaryBrush}"/>
+        <Setter Property="SelectionBrush" Value="{DynamicResource AccentBrush}"/>
+        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="CornerRadius" Value="6"/>
+        <Setter Property="FontFamily" Value="{DynamicResource PrimaryFont}"/>
+        <Setter Property="FontSize" Value="13"/>
+        <Setter Property="Padding" Value="10,7"/>
+        <Style Selector="^ /template/ Border#PART_BorderElement">
+            <Setter Property="Background" Value="{DynamicResource BgTertiaryBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderNormalBrush}"/>
+        </Style>
+        <Style Selector="^:pointerover">
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+        </Style>
+        <Style Selector="^:pointerover /template/ Border#PART_BorderElement">
+            <Setter Property="Background" Value="{DynamicResource BgQuaternaryBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderNormalBrush}"/>
+        </Style>
+        <Style Selector="^:focus">
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+        </Style>
+        <Style Selector="^:focus /template/ Border#PART_BorderElement">
+            <Setter Property="Background" Value="{DynamicResource BgTertiaryBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+        </Style>
+        <Style Selector="^ /template/ TextBlock#PART_Watermark, ^ /template/ TextBlock#PART_FloatingWatermark">
+            <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}"/>
+        </Style>
+    </ControlTheme>
+
     <!-- ── DARK COMBOBOX (Preferences panels) ──
          Recolors the Fluent ComboBox dark to match the app chrome (the dropdown
          popup already follows the Dark theme variant). Deferred from M4a; folded

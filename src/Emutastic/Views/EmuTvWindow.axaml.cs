@@ -519,6 +519,17 @@ namespace Emutastic.Views
                     return;
                 }
 
+                // First Xbox 360 game: the profile name. EmuTV's pad reading pauses while the dialog is up (A must not
+                // launch again behind it); on cancel it resumes with the buttons latched, as after a game.
+                _inputTimer?.Stop();
+                if (!await Services.Xbox360Profile.EnsureNameAsync(game.Console, this))
+                {
+                    _aLatch = true;
+                    _bLatch = true;
+                    _inputTimer?.Start();
+                    return;
+                }
+
                 StopVideo();
                 _videoDebounce.Stop();
                 _inputTimer?.Stop();

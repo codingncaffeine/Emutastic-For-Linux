@@ -76,6 +76,7 @@ namespace Emutastic.Services.ConsoleHandlers
             => defaultDir;
 
         public virtual void PrepareSaveDirectory(string saveDir) { }
+        public virtual void OnCoreInitialized(LibretroCore core) { }
         public virtual bool UseFullFboReadback => false;
         public virtual bool UseGLOverlay => false;
         public virtual bool UseDefaultFramebuffer => false;

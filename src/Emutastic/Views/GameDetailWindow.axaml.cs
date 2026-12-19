@@ -396,6 +396,7 @@ public partial class GameDetailWindow : Window
                 "Add it in Preferences → System Files, or place it next to your ROMs.");
             return;
         }
+        if (!await Services.Xbox360Profile.EnsureNameAsync(_game.Console, this)) return;   // first Xbox 360 game: the profile name
         try
         {
             // Legacy in-process EmulatorWindow, or (EMUTASTIC_PRESENT=gl) a separate --game-host process.

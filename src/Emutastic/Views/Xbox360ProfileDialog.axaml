@@ -1,0 +1,24 @@
+<Window xmlns="https://github.com/avaloniaui"
+        Icon="/Assets/banners and icons/emutastic-logo.png"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="Emutastic.Views.Xbox360ProfileDialog"
+        x:CompileBindings="False"
+        Width="420" SizeToContent="Height" CanResize="False"
+        WindowStartupLocation="CenterOwner"
+        Background="{DynamicResource BgPrimaryBrush}"
+        Title="Xbox 360 Profile">
+    <StackPanel Margin="20" Spacing="12">
+        <TextBlock Name="HeadingText" Text="Choose your Xbox 360 profile name" FontFamily="{DynamicResource PrimaryFont}"
+                   FontSize="15" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+        <TextBlock Name="InfoText" FontFamily="{DynamicResource PrimaryFont}" FontSize="12" TextWrapping="Wrap"
+                   Foreground="{DynamicResource TextSecondaryBrush}"
+                   Text="Games show this name on high scores, leaderboards and saves. Up to 15 letters, numbers and spaces, starting with a letter. You can change it later on the Xbox 360 controls page in Preferences."/>
+        <TextBox Name="NameBox" MaxLength="15" Theme="{DynamicResource PrefTextBox}"/>
+        <TextBlock Name="ProblemText" FontFamily="{DynamicResource PrimaryFont}" FontSize="11" TextWrapping="Wrap"
+                   Foreground="{DynamicResource AccentBrush}" IsVisible="False"/>
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+            <Button Name="CancelButton" Content="Cancel" Theme="{DynamicResource SecondaryButtonStyle}"/>
+            <Button Name="OkButton" Content="Start Game" Theme="{DynamicResource PrimaryButtonStyle}"/>
+        </StackPanel>
+    </StackPanel>
+</Window>

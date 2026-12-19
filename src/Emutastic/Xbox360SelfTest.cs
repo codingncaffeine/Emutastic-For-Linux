@@ -114,6 +114,8 @@ namespace Emutastic
                 string d2 = Disc(dir, "Big Game (USA) (Disc 2).iso", 0xFDA0000, null);
                 Check("Xbox 360 discs are not bundled into a playlist", M3uBundler.FindBundles(new[] { d1, d2 }).Count == 0);
 
+                ProfileNameChecks();
+
                 Check("the console has a core", CoreManager_HasXbox360());
                 Check("refresh scans files with no extension", RomService.GetExtensionsForConsole("Xbox 360").Contains(""));
             }
@@ -126,6 +128,41 @@ namespace Emutastic
 
             Console.WriteLine($"=== {(_fail == 0 ? "PASS" : "FAIL")}: {_pass} passed, {_fail} failed ===");
             return _fail == 0 ? 0 : 1;
+        }
+
+        [System.Runtime.InteropServices.UnmanagedFunctionPointer(System.Runtime.InteropServices.CallingConvention.Cdecl)]
+        [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.I1)]
+        private delegate bool SetProfileNameFn([System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.LPUTF8Str)] string name);
+
+        // The profile-name rule Emutastic checks before saving a name, and the core's own (its xfe_set_profile_name
+        // refuses what the console would): the same verdict on every name, when the core is in BundledCores.
+        private static void ProfileNameChecks()
+        {
+            var names = new (string name, bool ok)[]
+            {
+                ("Player", true), ("Putt Master", true), ("A", true), ("Abcdefghijklmno", true), ("R2 D2", true),
+                ("9 lives", false), (" Lead", false), ("Trail ", false), ("Two  Spaces", false),
+                ("Abcdefghijklmnop", false), ("Under_score", false), ("\u00C9mile", false), ("", false),
+            };
+            foreach (var (name, ok) in names)
+                Check($"profile name \"{name}\" {(ok ? "accepted" : "refused")}", (Xbox360Profile.Problem(name) == null) == ok,
+                    Xbox360Profile.Problem(name) ?? "accepted");
+
+            string core = Path.Combine(CoreManager.BundledCoresFolder, "xenia_emutastic_libretro.so");
+            if (!File.Exists(core)) { Console.WriteLine($"  (no core at {core}: the core's own verdicts not compared)"); return; }
+            IntPtr lib = System.Runtime.InteropServices.NativeLibrary.Load(core);
+            try
+            {
+                var set = System.Runtime.InteropServices.Marshal.GetDelegateForFunctionPointer<SetProfileNameFn>(
+                    System.Runtime.InteropServices.NativeLibrary.GetExport(lib, "xfe_set_profile_name"));
+                foreach (var (name, _) in names.Where(n => n.name.Length > 0))
+                {
+                    bool coreOk = set(name), ours = Xbox360Profile.Problem(name) == null;
+                    Check($"the core agrees on \"{name}\"", coreOk == ours, $"core {(coreOk ? "accepts" : "refuses")}");
+                }
+                set("");   // leaves the core as it was
+            }
+            finally { System.Runtime.InteropServices.NativeLibrary.Free(lib); }
         }
 
         private static bool CoreManager_HasXbox360()

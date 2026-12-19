@@ -86,6 +86,12 @@ namespace Emutastic.Configuration
         public bool GameCubeUseDefaultFramebuffer { get; set; } = false;
 
         /// <summary>
+        /// Player 1's Xbox 360 profile name (gamertag): what games show on high scores, leaderboards and saves.
+        /// Asked for before the first Xbox 360 game (Xbox360Profile.EnsureNameAsync); empty until then.
+        /// </summary>
+        public string Xbox360ProfileName { get; set; } = "";
+
+        /// <summary>
         /// Returns true if the AMD/Intel GPU compatibility mode should be
         /// active for HW OpenGL cores. Honors both the new generic flag
         /// and the legacy GameCube-only flag for back-compat.

@@ -146,6 +146,12 @@ namespace Emutastic.Services.ConsoleHandlers
         void PrepareSaveDirectory(string saveDir);
 
         /// <summary>
+        /// After retro_init, before retro_load_game: hands the core what it reads at load through its own exports
+        /// (the Xbox 360 core's profile name).
+        /// </summary>
+        void OnCoreInitialized(LibretroCore core);
+
+        /// <summary>
         /// When true, the readback path reads the entire FBO (fboWidth × fboHeight) rather
         /// than the dimensions reported by retro_video_refresh. Use for cores like vecx that
         /// render game content across the full square FBO and rely on aspect_ratio for display.

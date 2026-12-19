@@ -2997,6 +2997,10 @@ public partial class PreferencesWindow : Window
             }
         }
 
+        // Xbox 360: player 1's profile name (asked before the first game) and how to reach the Guide button.
+        if (_currentConsole == Services.Xbox360Profile.ConsoleName)
+            AddXbox360ProfileSection(panel);
+
         // Frontend-only rebindable actions (upstream parity), all captured as chords. Save/Load State
         // apply to every console (defaults L3+R2 / L3+L2); Disk Swap only where the core exposes the
         // libretro disk-control interface (default L3+Start).
@@ -3008,6 +3012,37 @@ public partial class PreferencesWindow : Window
         if (Emulator.EmulatorSession.ConsoleSupportsDiskSwap(_currentConsole))
             panel.Children.Add(BuildMappingRow("Disk Swap"));
         RefreshAllRows();
+    }
+
+    private void AddXbox360ProfileSection(StackPanel panel)
+    {
+        panel.Children.Add(new TextBlock { Text = "PROFILE", FontSize = 10, FontWeight = FontWeight.SemiBold,
+            FontFamily = Font("PrimaryFont"), Foreground = Brush("TextMutedBrush"), Margin = new Thickness(0, 12, 0, 4) });
+        panel.Children.Add(new Avalonia.Controls.Shapes.Rectangle { Height = 1, Fill = Brush("BorderNormalBrush"), Margin = new Thickness(0, 0, 0, 6) });
+
+        static string Shown(string name) => string.IsNullOrEmpty(name) ? "Not chosen yet" : name;
+        var row = new Grid { Margin = new Thickness(0, 2, 0, 2), ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto") };
+        var label = new TextBlock { Text = "Profile name", Foreground = Brush("TextSecondaryBrush"), FontSize = 12,
+            FontFamily = Font("PrimaryFont"), VerticalAlignment = VerticalAlignment.Center };
+        var value = new TextBlock { Name = "Xbox360ProfileNameText", Text = Shown(Services.Xbox360Profile.Current),
+            Foreground = Brush("TextPrimaryBrush"), FontSize = 12, FontFamily = Font("PrimaryFont"),
+            VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 8, 0) };
+        var change = new Button { Content = "Change…", VerticalAlignment = VerticalAlignment.Center,
+            Theme = (Avalonia.Styling.ControlTheme?)(this.TryFindResource("PrefActionBtn", out var t) ? t : null) };
+        change.Click += async (_, _) =>
+        {
+            var chosen = await new Xbox360ProfileDialog(Services.Xbox360Profile.Current, firstTime: false)
+                .ShowDialog<string?>(this);
+            if (chosen == null) return;
+            await Services.Xbox360Profile.SaveAsync(chosen);
+            value.Text = Shown(chosen);
+        };
+        Grid.SetColumn(label, 0); Grid.SetColumn(value, 1); Grid.SetColumn(change, 2);
+        row.Children.Add(label); row.Children.Add(value); row.Children.Add(change);
+        panel.Children.Add(row);
+        panel.Children.Add(new TextBlock { Text = "Guide button: hold Back and Start together for a second.",
+            FontSize = 11, FontFamily = Font("PrimaryFont"), Foreground = Brush("TextMutedBrush"),
+            TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0) });
     }
 
     // Frontend actions captured as two-press chords (vs. single-button game inputs).

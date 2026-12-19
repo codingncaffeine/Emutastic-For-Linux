@@ -395,6 +395,14 @@ namespace Emutastic.Services
             try { _retro_cheat_set   = GetFunctionPointer<retro_cheat_set_t>("retro_cheat_set"); }     catch { }
         }
 
+        /// <summary>A function the core exports beyond libretro's (e.g. the Xbox 360 core's xfe_*), or null.</summary>
+        public T? GetOptionalExport<T>(string functionName) where T : class
+        {
+            if (_handle == IntPtr.Zero) return null;
+            IntPtr ptr = NativeMethods.GetProcAddress(_handle, functionName);
+            return ptr == IntPtr.Zero ? null : Marshal.GetDelegateForFunctionPointer<T>(ptr);
+        }
+
         private T GetFunctionPointer<T>(string functionName) where T : class
         {
             IntPtr ptr = NativeMethods.GetProcAddress(_handle, functionName);

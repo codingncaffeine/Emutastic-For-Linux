@@ -1119,6 +1119,11 @@ public partial class MainWindow : Window
                 Services.StartupTrace.Mark("main_window_shown");
                 if (Environment.GetEnvironmentVariable("EMUTASTIC_SHOT") == "list")
                     OnViewToggle(this.FindControl<ToggleButton>("ViewList"), null!);
+                // Test hook: EMUTASTIC_TEST_LAUNCH=<title> launches the first library game whose title contains it,
+                // as a double-click would (the launch prompts included).
+                if (Environment.GetEnvironmentVariable("EMUTASTIC_TEST_LAUNCH") is { Length: > 0 } launchTitle
+                    && _db!.GetAllGames().FirstOrDefault(g => g.Title?.Contains(launchTitle, StringComparison.OrdinalIgnoreCase) == true) is Game testGame)
+                    LaunchGame(testGame);
             });
         });
     }
@@ -1422,7 +1427,7 @@ public partial class MainWindow : Window
 
     private void LaunchGame(Game game) => LaunchGame(game, loadStatePath: null);
 
-    private void LaunchGame(Game game, string? loadStatePath)
+    private async void LaunchGame(Game game, string? loadStatePath)
     {
         string? corePath = _coreManager?.GetCorePathForGame(game);
         if (string.IsNullOrEmpty(corePath))
@@ -1447,6 +1452,7 @@ public partial class MainWindow : Window
                 "OK", infoOnly: true).ShowDialog<bool>(this);
             return;
         }
+        if (!await Services.Xbox360Profile.EnsureNameAsync(game.Console, this)) return;   // first Xbox 360 game: the profile name
         try
         {
             // Routes to the legacy in-process EmulatorWindow, or (EMUTASTIC_PRESENT=gl) a separate

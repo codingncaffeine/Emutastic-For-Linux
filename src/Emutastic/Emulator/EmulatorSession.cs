@@ -610,6 +610,7 @@ namespace Emutastic.Emulator
                 _coreAssetsDirPtr = Marshal.StringToHGlobalAnsi(coreDir);
                 _core.SetCallbacks(_envCb, _videoCb, _audioCb, _audioBatchCb, _inputPollCb, _inputStateCb);
                 _core.Init();
+                _handler.OnCoreInitialized(_core);
 
                 // RetroAchievements: decide hardcore for this launch BEFORE the core reads its
                 // options — a core whose own cheat engine is a core option reads it during
