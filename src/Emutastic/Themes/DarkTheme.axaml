@@ -207,6 +207,11 @@
             <Setter Property="Background" Value="{DynamicResource AccentBrush}"/>
             <Setter Property="Opacity" Value="0.85"/>
         </Style>
+        <!-- A button that cannot be used looks it. -->
+        <Style Selector="^:disabled">
+            <Setter Property="Opacity" Value="0.45"/>
+            <Setter Property="Cursor" Value="Arrow"/>
+        </Style>
     </ControlTheme>
 
     <!-- ── PLAY BUTTON ── -->
@@ -264,6 +269,11 @@
         </Style>
         <Style Selector="^:pointerover">
             <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+        </Style>
+        <!-- A button that cannot be used looks it. -->
+        <Style Selector="^:disabled">
+            <Setter Property="Opacity" Value="0.45"/>
+            <Setter Property="Cursor" Value="Arrow"/>
         </Style>
     </ControlTheme>
 
