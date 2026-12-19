@@ -1073,8 +1073,8 @@ namespace Emutastic.Services
                 // DOS games live in per-game install folders; the executable stem
                 // ("DHACK", "ABUSE", "EP8", "SKULL") is usually not the game name,
                 // and often matches the wrong libretro thumbnail by prefix
-                // (SKULL.EXE → "Skull and Crossbones"). Try parent+grandparent
-                // (handles "Epic Pinball\C\EP8.EXE" shadow folders) and skip the
+                // (GAME.EXE → an unrelated title that starts the same). Try parent+grandparent
+                // (handles "Some Game\C\GAME8.EXE" shadow folders) and skip the
                 // exe-stem fallback entirely when a non-shadow folder is present.
                 titleCandidates.Add(result.Title);
 

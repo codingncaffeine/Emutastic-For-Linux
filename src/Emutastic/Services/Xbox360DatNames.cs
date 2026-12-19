@@ -98,7 +98,7 @@ namespace Emutastic.Services
             return titles.Count == 1 ? titles[0] + (disc is int n ? $" (Disc {n})" : "") : null;
         }
 
-        // "Gears of War 2 (USA, Canada) (En,Fr)" -> "Gears of War 2".
+        // "Sample Saga 2 (USA, Canada) (En,Fr)" -> "Sample Saga 2".
         private static string TitlePart(string name)
         {
             int paren = name.IndexOf(" (", StringComparison.Ordinal);
@@ -107,7 +107,7 @@ namespace Emutastic.Services
 
         /// <summary>
         /// A name as a comparison key: without (tags) and [tags], "The"/"A" at either end, punctuation and spaces,
-        /// with &amp; as "and" and the Roman numerals II-X as digits ("Fable II" and "Fable 2" agree).
+        /// with &amp; as "and" and the Roman numerals II-X as digits ("Saga II" and "Saga 2" agree).
         /// </summary>
         public static string Key(string name)
         {

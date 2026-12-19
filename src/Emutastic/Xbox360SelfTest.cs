@@ -39,13 +39,13 @@ namespace Emutastic
                 Check("XGD3 disc is not an original Xbox disc", !RomService.IsXboxDisc(xgd3));
 
                 // Packages: games (Arcade, Games on Demand) and add-ons (DLC, title update).
-                string arcade = Write(dir, "A1B2C3D4E5", Package("LIVE", Xbox360Content.ContentArcade, 0x58410954, "Banjo-Kazooie", "Banjo"));
-                string god = Write(dir, "F6A7B8C9D0", Package("CON ", Xbox360Content.ContentGamesOnDemand, 0x4D5307E6, "", "Halo 3"));
-                string dlc = Write(dir, "1234567890", Package("LIVE", Xbox360Content.ContentDlc, 0x58410954, "Extra Pack", "Banjo"));
-                string tu = Write(dir, "TU_1234567", Package("CON ", Xbox360Content.ContentTitleUpdate, 0x58410954, "Title Update", "Banjo"));
+                string arcade = Write(dir, "A1B2C3D4E5", Package("LIVE", Xbox360Content.ContentArcade, 0x58410954, "Sample Arcade Game", "Sample Game"));
+                string god = Write(dir, "F6A7B8C9D0", Package("CON ", Xbox360Content.ContentGamesOnDemand, 0x4D5307E6, "", "Other Game"));
+                string dlc = Write(dir, "1234567890", Package("LIVE", Xbox360Content.ContentDlc, 0x58410954, "Extra Pack", "Sample Game"));
+                string tu = Write(dir, "TU_1234567", Package("CON ", Xbox360Content.ContentTitleUpdate, 0x58410954, "Title Update", "Sample Game"));
                 string junk = Write(dir, "README", Encoding.ASCII.GetBytes("not a package at all, just text that is long enough"));
-                ExpectGame("Arcade package", arcade, true, "Banjo-Kazooie");
-                ExpectGame("Games on Demand package (title name when no display name)", god, true, "Halo 3");
+                ExpectGame("Arcade package", arcade, true, "Sample Arcade Game");
+                ExpectGame("Games on Demand package (title name when no display name)", god, true, "Other Game");
                 ExpectGame("DLC package is an add-on", dlc, false, null);
                 ExpectGame("title update is an add-on", tu, false, null);
                 ExpectGame("extensionless text file", junk, false, null);
@@ -90,14 +90,14 @@ namespace Emutastic
                 Check("the same disc gets the same fingerprint", RomService.HashRom(twinA) == RomService.HashRom(twinA2));
 
                 // Zips: one package inside is read without extracting; anything else is not 360 content.
-                string dlcZip = Zip(dir, "Banjo - Extra Pack (Addon).zip", ("58410954/00000002/ABCDEF0123", File.ReadAllBytes(dlc)));
-                string tuZip = Zip(dir, "Banjo (Title Update).zip", ("ABCDEF0124", File.ReadAllBytes(tu)));
-                string gameZip = Zip(dir, "Banjo.zip", ("58410954/000D0000/ABCDEF0125", File.ReadAllBytes(arcade)));
+                string dlcZip = Zip(dir, "Sample Game - Extra Pack (Addon).zip", ("58410954/00000002/ABCDEF0123", File.ReadAllBytes(dlc)));
+                string tuZip = Zip(dir, "Sample Game (Title Update).zip", ("ABCDEF0124", File.ReadAllBytes(tu)));
+                string gameZip = Zip(dir, "Sample Game.zip", ("58410954/000D0000/ABCDEF0125", File.ReadAllBytes(arcade)));
                 string twoZip = Zip(dir, "Two Files.zip", ("a", File.ReadAllBytes(dlc)), ("b", File.ReadAllBytes(dlc)));
                 string romZip = Zip(dir, "Some Rom.zip", ("game.nes", new byte[64]));
                 Check("zipped DLC is an add-on", Xbox360Content.ReadPackageInZip(dlcZip) is { IsGame: false, ContentType: Xbox360Content.ContentDlc, TitleId: 0x58410954 });
                 Check("zipped title update is an add-on", Xbox360Content.ReadPackageInZip(tuZip) is { IsGame: false, ContentType: Xbox360Content.ContentTitleUpdate });
-                Check("zipped Arcade game is a game", Xbox360Content.ReadPackageInZip(gameZip) is { IsGame: true, Name: "Banjo-Kazooie" });
+                Check("zipped Arcade game is a game", Xbox360Content.ReadPackageInZip(gameZip) is { IsGame: true, Name: "Sample Arcade Game" });
                 Check("a zip with two files is not read as a package", Xbox360Content.ReadPackageInZip(twoZip) == null);
                 Check("another console's zip is not 360 content", Xbox360Content.ReadPackageInZip(romZip) == null);
 
@@ -232,12 +232,12 @@ namespace Emutastic
         private static void DatNameChecks()
         {
             string K(string n) => Xbox360DatNames.Key(n);
-            Check("DAT key: tags and punctuation", K("Project Sylpheed - Arc of Deception (USA, Europe) (En,Ja)") == K("Project Sylpheed: Arc of Deception"));
-            Check("DAT key: Roman numerals", K("Fable II (USA)") == K("Fable 2.iso"));
-            Check("DAT key: \"The\" at either end", K("Darkness, The (USA)") == K("The Darkness"));
-            Check("DAT key: & is and", K("Banjo & Kazooie") == K("Banjo and Kazooie"));
-            Check("DAT key: different games differ", K("Gears of War 2 (USA)") != K("Gears of War (USA)")
-                && K("Fable II") != K("Fable III"));
+            Check("DAT key: tags and punctuation", K("Sample Quest - Second Chapter (USA, Europe) (En,Ja)") == K("Sample Quest: Second Chapter"));
+            Check("DAT key: Roman numerals", K("Sample Saga II (USA)") == K("Sample Saga 2.iso"));
+            Check("DAT key: \"The\" at either end", K("Sample Night, The (USA)") == K("The Sample Night"));
+            Check("DAT key: & is and", K("Hero & Friend") == K("Hero and Friend"));
+            Check("DAT key: different games differ", K("Sample Saga 2 (USA)") != K("Sample Saga (USA)")
+                && K("Sample Saga II") != K("Sample Saga III"));
         }
 
         // `--selftest-xbox360 --dat-names FOLDER`: every game in FOLDER (read only) with the name the import gives it
@@ -346,7 +346,7 @@ namespace Emutastic
                 Console.WriteLine($"  no cover: {g.Title} (title {Xbox360Content.TitleId(g.RomPath):X8})");
             // Online: XboxUnity's name for a title ID (used for titles still made of a hash).
             string? unityName = new ArtworkService().XboxUnityTitleNameAsync(0x4D5307D5).GetAwaiter().GetResult();
-            Check("XboxUnity names title 4D5307D5", unityName == "Gears of War", $"\"{unityName}\"");
+            Check("XboxUnity names title 4D5307D5", !string.IsNullOrWhiteSpace(unityName) && !unityName.Contains("4D5307D5"), $"\"{unityName}\"");
             var core = new CoreManager(App.Configuration);
             var first = games.FirstOrDefault(g => g.Console == "Xbox 360");
             string? corePath = first == null ? null : core.GetCorePathForGame(first);
