@@ -52,6 +52,12 @@ sealed class Program
         }
         // Triforce arcade disc detection against synthetic images, plus a report line for each
         // real disc given: `Emutastic --selftest-triforce [disc ...]`. Exit 0 = all pass.
+        // Xbox 360 game recognition against synthetic discs and packages; with a folder, an import of it into the
+        // current profile (use --portable in a test copy): `Emutastic --selftest-xbox360 [folder [--hint Console]]`.
+        if (args.Length >= 1 && args[0] == "--selftest-xbox360")
+        {
+            Environment.Exit(Emutastic.Xbox360SelfTest.Run(args[1..].Where(a => a != "--portable").ToArray()));
+        }
         if (args.Length >= 1 && args[0] == "--selftest-triforce-library")
         {
             Environment.Exit(Emutastic.TriforceSelfTest.RunLibrary(args[1..]));

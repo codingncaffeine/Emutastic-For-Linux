@@ -352,6 +352,19 @@ namespace Emutastic.Services
 
         private async Task ImportFolderAsync(string folderPath)
         {
+            ClearXbox360AddOns();
+            _inFolderImport++;
+            try { await ImportFolderContentsAsync(folderPath); }
+            finally
+            {
+                _inFolderImport--;
+                ReportXbox360AddOns();
+                ClearXbox360AddOns();
+            }
+        }
+
+        private async Task ImportFolderContentsAsync(string folderPath)
+        {
             // If the folder contains archives with .bin files, ask once upfront
             // before importing anything rather than interrupting mid-import.
             bool hasBinArchives = Directory.EnumerateFiles(folderPath, "*.7z", SearchOption.TopDirectoryOnly).Any()
@@ -419,6 +432,12 @@ namespace Emutastic.Services
             {
                 foreach (string file in allFiles)
                 {
+                    if (await TryImportXbox360Async(file, _activeHintedConsole))
+                    {
+                        Interlocked.Increment(ref _progressCurrent);
+                        ProgressChanged?.Invoke(_progressCurrent, _progressTotal);
+                        continue;
+                    }
                     if (!RomService.IsRomFile(file)) continue;
                     if (_batchSkipSet.Contains(file)) continue; // skip individual discs that were bundled
                     if (HasUnambiguousDifferentConsole(file, _activeHintedConsole))
@@ -441,6 +460,12 @@ namespace Emutastic.Services
             // No hint: per-file detection.
             foreach (string file in allFiles)
             {
+                if (await TryImportXbox360Async(file, null))
+                {
+                    Interlocked.Increment(ref _progressCurrent);
+                    ProgressChanged?.Invoke(_progressCurrent, _progressTotal);
+                    continue;
+                }
                 if (!RomService.IsRomFile(file)) continue;
                 if (_batchSkipSet.Contains(file)) continue; // skip individual discs that were bundled
                 await ImportSingleRomAsync(file);
@@ -470,10 +495,130 @@ namespace Emutastic.Services
             if (ext.Equals(".zip", StringComparison.OrdinalIgnoreCase) || ext.Equals(".7z", StringComparison.OrdinalIgnoreCase))
                 return false;
             // An Xbox disc image names itself in its volume descriptor: as unambiguous as an extension.
+            if (ext.Equals(".iso", StringComparison.OrdinalIgnoreCase) && Xbox360Content.IsDisc(file))
+                return !string.Equals(hint, "Xbox 360", StringComparison.OrdinalIgnoreCase);
             if (ext.Equals(".iso", StringComparison.OrdinalIgnoreCase) && RomService.IsXboxDisc(file))
                 return !string.Equals(hint, "Xbox", StringComparison.OrdinalIgnoreCase);
             string detected = RomService.DetectConsole(file);   // "Unknown" for ambiguous/unmapped extensions
             return detected != "Unknown" && !string.Equals(detected, hint, StringComparison.OrdinalIgnoreCase);
+        }
+
+        // The Xbox 360 add-ons met while importing a folder (DLC, title updates; packages and zips holding one),
+        // and the title IDs of its package games: reported when the folder is done. The add-on manager installs them.
+        private readonly List<(Xbox360Content.PackageInfo Info, string Path)> _x360AddOns = new();
+        private readonly Dictionary<uint, string> _x360Games = new();
+        private int _inFolderImport;
+
+        private void ClearXbox360AddOns()
+        {
+            lock (_x360AddOns)
+            {
+                _x360AddOns.Clear();
+                _x360Games.Clear();
+            }
+        }
+
+        /// <summary>
+        /// Xbox 360 content first, before the extension rules. Games: disc images (by their volume descriptor), Arcade
+        /// and Games on Demand packages (files with no extension, named by their header) and an extracted game's
+        /// default.xex. Add-ons (DLC, title updates), as packages or as a zip holding one, are recorded with their
+        /// title ID and never imported as games. Under the Xbox 360 nav, or in a folder named for the console, every
+        /// other file is skipped. Returns true when the file was handled (imported, recorded or skipped).
+        /// </summary>
+        private async Task<bool> TryImportXbox360Async(string file, string? hint)
+        {
+            bool underXbox360 = string.Equals(hint, "Xbox 360", StringComparison.OrdinalIgnoreCase)
+                || (string.IsNullOrEmpty(hint) || hint == "All Games")
+                   && RomService.DetectConsoleFromFolderName(file) == "Xbox 360";
+            string ext = Path.GetExtension(file);
+            string name = Path.GetFileName(file);
+
+            if (ext.Equals(".zip", StringComparison.OrdinalIgnoreCase))
+            {
+                var zipped = await Task.Run(() => Xbox360Content.ReadPackageInZip(file));
+                if (zipped is { IsGame: false })
+                {
+                    lock (_x360AddOns) _x360AddOns.Add((zipped, file));
+                    ImportLog($"[{name}] Xbox 360 {Xbox360Content.Kind(zipped.ContentType)} \"{zipped.Name}\" for title {zipped.TitleId:X8} (zipped)");
+                    return true;
+                }
+                if (zipped != null)
+                {
+                    ImportLog($"[{name}] SKIPPED — a zipped Xbox 360 game (\"{zipped.Name}\"): unzip it to import it");
+                    StatusChanged?.Invoke($"Skipped {name} — it holds the Xbox 360 game \"{zipped.Name}\"; unzip it to add it");
+                    return true;
+                }
+                if (underXbox360)
+                {
+                    ImportLog($"[{name}] SKIPPED — not Xbox 360 content");
+                    return true;
+                }
+                return false;
+            }
+
+            if (ext.Length == 0)
+            {
+                var package = await Task.Run(() => Xbox360Content.ReadPackage(file));
+                if (package is { IsGame: false })
+                {
+                    lock (_x360AddOns) _x360AddOns.Add((package, file));
+                    ImportLog($"[{name}] Xbox 360 {Xbox360Content.Kind(package.ContentType)} \"{package.Name}\" for title {package.TitleId:X8}");
+                    return true;
+                }
+                if (package != null)
+                {
+                    lock (_x360AddOns) _x360Games.TryAdd(package.TitleId, package.Name);
+                    ImportLog($"[{name}] Xbox 360 {Xbox360Content.Kind(package.ContentType)} \"{package.Name}\" (title {package.TitleId:X8})");
+                    await ImportRomFileAsync(file, "Xbox 360", name, overrideTitle: package.Name);
+                    return true;
+                }
+            }
+            else if (underXbox360
+                     || ext.Equals(".xex", StringComparison.OrdinalIgnoreCase)
+                     || ext.Equals(".iso", StringComparison.OrdinalIgnoreCase))
+            {
+                var (isGame, title) = await Task.Run(() => (Xbox360Content.IsGame(file, out string? t), t));
+                if (isGame)
+                {
+                    // Each disc of a multi-disc game is its own entry (the core opens one image): keep its number.
+                    if (title == null
+                        && System.Text.RegularExpressions.Regex.Match(Path.GetFileNameWithoutExtension(file),
+                            @"[\(\[]\s*(?:disc|disk)\s*(\d+)", System.Text.RegularExpressions.RegexOptions.IgnoreCase) is { Success: true } disc)
+                        title = $"{RomService.CleanTitle(name)} (Disc {disc.Groups[1].Value})";
+                    ImportLog($"[{name}] Xbox 360 game{(title != null ? $" \"{title}\"" : "")}");
+                    await ImportRomFileAsync(file, "Xbox 360", name, overrideTitle: title);
+                    return true;
+                }
+            }
+
+            if (underXbox360)
+            {
+                ImportLog($"[{name}] SKIPPED — not Xbox 360 content");
+                return true;
+            }
+            return false;
+        }
+
+        // One line per game the folder's add-ons belong to, and one for add-ons whose game was not among the
+        // folder's packages (a disc game's add-ons, or a game kept elsewhere).
+        private void ReportXbox360AddOns()
+        {
+            List<(Xbox360Content.PackageInfo Info, string Path)> addOns;
+            Dictionary<uint, string> games;
+            lock (_x360AddOns) { addOns = _x360AddOns.ToList(); games = new(_x360Games); }
+            if (addOns.Count == 0) return;
+            var byTitle = addOns.GroupBy(a => a.Info.TitleId).ToList();
+            int dlc = addOns.Count(a => a.Info.ContentType == Xbox360Content.ContentDlc);
+            int updates = addOns.Count(a => a.Info.ContentType == Xbox360Content.ContentTitleUpdate);
+            int matched = byTitle.Count(t => games.ContainsKey(t.Key));
+            foreach (var t in byTitle)
+            {
+                string game = games.TryGetValue(t.Key, out var n) ? $"\"{n}\"" : $"title {t.Key:X8} (its game is not among these packages)";
+                ImportLog($"[Xbox 360 add-ons] {game}: {string.Join(", ", t.Select(a => $"{Xbox360Content.Kind(a.Info.ContentType)} \"{a.Info.Name}\""))}");
+            }
+            StatusChanged?.Invoke($"Xbox 360: {addOns.Count} add-ons ({dlc} DLC, {updates} title updates) for {byTitle.Count} games"
+                + (matched < byTitle.Count ? $", {byTitle.Count - matched} of them for games not in this folder" : "")
+                + " — not games; the add-on manager will install them");
         }
 
         private static bool IsMameSamplesFile(string filePath)
@@ -516,6 +661,17 @@ namespace Emutastic.Services
         {
             string fileName = Path.GetFileName(romPath);
             string ext = Path.GetExtension(romPath);
+
+            if (await TryImportXbox360Async(romPath, _activeHintedConsole))
+            {
+                // A file on its own (not part of a folder import): say what an add-on is right away.
+                if (_inFolderImport == 0)
+                {
+                    ReportXbox360AddOns();
+                    ClearXbox360AddOns();
+                }
+                return;
+            }
 
             // Skip files the batch-level multi-disc bundler folded into a .m3u.
             // The .m3u is the single library entry; the individual disc files

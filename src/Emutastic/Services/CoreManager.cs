@@ -66,6 +66,7 @@ namespace Emutastic.Services
                                      "mednafen_psx_libretro.so"        }},
             { "PS2",         new[] { "pcsx2_libretro.so"               }},
             { "Xbox",        new[] { "midway_verdant_libretro.so"      }},
+            { "Xbox 360",    new[] { "xenia_emutastic_libretro.so"     }},
             { "C64",         new[] { "kernal64_libretro.so"            }},
             { "PSP",         new[] { "ppsspp_libretro.so"             }},
             { "TG16",        new[] { "mednafen_pce_libretro.so",

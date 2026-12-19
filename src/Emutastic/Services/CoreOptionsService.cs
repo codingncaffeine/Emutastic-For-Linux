@@ -109,6 +109,7 @@ namespace Emutastic.Services
             ["parallel_n64_libretro"]     = "N64",
             ["pcsx2_libretro"]            = "PS2",
             ["midway_verdant_libretro"]   = "Xbox",
+            ["xenia_emutastic_libretro"]  = "Xbox 360",
             ["kernal64_libretro"]         = "C64",
             ["picodrive_libretro"]        = "Sega32X",
             ["ppsspp_libretro"]           = "PSP",

@@ -13,7 +13,7 @@ namespace Emutastic.Services
         public static readonly Dictionary<string, string[]> AmbiguousExtensions = new(StringComparer.OrdinalIgnoreCase)
         {
             { ".chd", new[] { "PS2", "SegaCD", "Saturn", "PS1", "TGCD", "NeoCD", "3DO", "Dreamcast", "CDi" } },
-            { ".iso", new[] { "PS2", "PSP", "GameCube", "NeoCD", "3DO", "Xbox" } },
+            { ".iso", new[] { "PS2", "PSP", "GameCube", "NeoCD", "3DO", "Xbox", "Xbox 360" } },
             { ".cue", new[] { "SegaCD", "Saturn", "PS1", "TGCD", "NeoCD", "3DO", "CDi" } },
             // .m3u playlists are how the libretro disc-control interface sees a
             // multi-disc set as N images. GameCube included so auto-bundled
@@ -105,6 +105,7 @@ namespace Emutastic.Services
             { "PS1",          "Sony"       },
             { "PS2",          "Sony"       },
             { "Xbox",         "Microsoft"  },
+            { "Xbox 360",     "Microsoft"  },
             { "C64",          "Commodore"  },
             { "PSP",          "Sony"       },
             { "TG16",         "NEC"        }, { "TGCD",      "NEC"        },
@@ -143,6 +144,7 @@ namespace Emutastic.Services
             { "PS1",         ("#0A0A2E", "#2196F3") },
             { "PS2",         ("#0A0A1A", "#3D5AFE") },
             { "Xbox",        ("#0A140A", "#4CAF50") },
+            { "Xbox 360",    ("#0F1A0A", "#8BC34A") },
             { "C64",         ("#14102E", "#7869C4") },
             { "PSP",         ("#0A1A2E", "#00BCD4") },
             { "Atari2600",   ("#2E1A0A", "#FF5722") },
@@ -201,6 +203,12 @@ namespace Emutastic.Services
             {
                 yield return ".zip";
                 yield return ".7z";
+            }
+            // Xbox 360 packages have no extension (their name is a hash); an extracted game boots default.xex.
+            if (string.Equals(console, "Xbox 360", StringComparison.OrdinalIgnoreCase))
+            {
+                yield return "";
+                yield return ".xex";
             }
         }
 
@@ -293,6 +301,8 @@ namespace Emutastic.Services
             ("sony playstation 2", "PS2"),
             ("playstation 2", "PS2"),
             ("ps2",           "PS2"),
+            ("xbox 360",      "Xbox 360"),
+            ("xbox360",       "Xbox 360"),
             ("xbox",          "Xbox"),
             ("commodore 64",  "C64"),
             ("c64",           "C64"),
@@ -459,6 +469,7 @@ namespace Emutastic.Services
             { "PS1",          1.00 },
             { "PS2",          0.71 },   // DVD-case art; tune against ScreenScraper box-2D if needed
             { "Xbox",         0.71 },   // DVD-case art
+            { "Xbox 360",     0.71 },   // DVD-case art
             { "C64",          0.75 },   // tape and disk boxes vary; most are near 3:4
             { "PSP",          0.98 },
             { "TG16",         0.98 },
@@ -559,6 +570,10 @@ namespace Emutastic.Services
                 var tail = new byte[FingerprintWindowBytes];
                 int tailRead = stream.Read(tail, 0, tail.Length);
                 md5.TransformBlock(tail, 0, tailRead, null, 0);
+
+                // Xbox and Xbox 360 discs: the ends are the same filler on every disc of a layout.
+                if (Xbox360Content.DiscIdentity(stream) is { } discIdentity)
+                    md5.TransformBlock(discIdentity, 0, discIdentity.Length, null, 0);
 
                 var sizeBytes = BitConverter.GetBytes(size);
                 md5.TransformFinalBlock(sizeBytes, 0, sizeBytes.Length);

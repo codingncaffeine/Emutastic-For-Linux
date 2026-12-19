@@ -73,6 +73,7 @@ namespace Emutastic.Services
             { "PS1",          "Sony - PlayStation"                             },
             { "PS2",          "Sony - PlayStation 2"                           },
             { "Xbox",         "Microsoft - Xbox"                               },
+            { "Xbox 360",     "Microsoft - Xbox 360"                           },
             { "C64",          "Commodore - 64"                                 },
             { "PSP",          "Sony - PlayStation Portable"                    },
             { "TG16",         "NEC - PC Engine - TurboGrafx 16"               },

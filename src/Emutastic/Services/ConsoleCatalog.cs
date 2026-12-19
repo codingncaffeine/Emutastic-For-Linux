@@ -76,6 +76,7 @@ namespace Emutastic.Services
             new("PSP",          "PSP",                 "SONY"),
 
             new("Xbox",         "Xbox",                "MICROSOFT"),
+            new("Xbox 360",     "Xbox 360",            "MICROSOFT"),
 
             new("TG16",         "TurboGrafx-16",       "NEC"),
             new("TGCD",         "TurboGrafx-CD",       "NEC"),

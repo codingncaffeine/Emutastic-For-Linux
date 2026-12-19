@@ -72,6 +72,8 @@ namespace Emutastic.Services
                 string nameNoExt = Path.GetFileNameWithoutExtension(path);
                 var match = DiscTag.Match(nameNoExt);
                 if (!match.Success) continue;
+                // The Xbox 360 core opens one disc image (no playlist): each disc stays its own game.
+                if (ext.Equals(".iso", StringComparison.OrdinalIgnoreCase) && Xbox360Content.IsDisc(path)) continue;
                 if (!int.TryParse(match.Groups[1].Value, out int discNum)) continue;
 
                 string baseTitle = nameNoExt.Substring(0, match.Index)
