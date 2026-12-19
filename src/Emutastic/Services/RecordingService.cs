@@ -320,7 +320,7 @@ namespace Emutastic.Services
                              && !lossless && !settings.HighChroma;
             bool nvencBlocked = wantNvenc && File.Exists(NvencMarkerPath);
             if (nvencBlocked) RecLog("NVENC blacklisted by an earlier failure — using x264");
-            bool nvenc = wantNvenc && !nvencBlocked && ProbeEncoder(ffmpeg, "h264_nvenc");
+            bool nvenc = wantNvenc && !nvencBlocked && NvencWorks(ffmpeg);
             string pixFmt = lossless ? "yuv444p" : settings.HighChroma ? "yuv422p" : "yuv420p";
             string codec = nvenc
                 ? $"-c:v h264_nvenc -preset p5 -tune hq -rc vbr -cq {cq} -b:v 0 -pix_fmt yuv420p"
@@ -652,6 +652,25 @@ namespace Emutastic.Services
                 try { if (File.Exists(tempMp4)) File.Delete(tempMp4); } catch { }
             }
             return error;
+        }
+
+        // Whether NVENC can encode here, tried once per run with one small frame: an ffmpeg built with NVENC (Arch's
+        // is) lists the encoder on any machine, but it only works with an NVIDIA GPU and its driver. Listing alone
+        // sent AMD and Intel machines' HD recordings to an encoder that exits at the first frame.
+        private static readonly object NvencLock = new();
+        private static bool? _nvencWorks;
+        private static bool NvencWorks(string ffmpeg)
+        {
+            lock (NvencLock)
+            {
+                if (_nvencWorks is bool known) return known;
+                bool works = ProbeEncoder(ffmpeg, "h264_nvenc") && RunFfmpeg(ffmpeg,
+                    "-hide_banner -loglevel error -f lavfi -i color=c=black:s=320x240:r=30 -frames:v 1 -c:v h264_nvenc -f null -",
+                    15_000);
+                RecLog($"NVENC test encode: {(works ? "works" : "not available on this machine")}");
+                _nvencWorks = works;
+                return works;
+            }
         }
 
         private static bool ProbeEncoder(string ffmpeg, string name)
