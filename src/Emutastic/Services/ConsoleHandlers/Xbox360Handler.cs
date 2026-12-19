@@ -49,6 +49,9 @@ namespace Emutastic.Services.ConsoleHandlers
 
         // Read when the game starts: Xenia builds its render targets, texture cache and shaders for one scale and
         // cannot change it while a game runs, so the label says a restart applies it (as the PS2's does).
+        // Xenia's GPU work grows with the internal resolution: a 60 fps game can outrun the GPU at 3x.
+        public override string? SlowSpeedHint => "a lower Internal Resolution (Core Options) may help";
+
         public override List<(string key, string label)> GetVisualOptions() => new()
         {
             ("xenia_resolution_scale", "Internal Resolution ⚠ restart"),

@@ -157,6 +157,10 @@ namespace Emutastic.Services.ConsoleHandlers
         /// </summary>
         string? NoSaveStatesReason { get; }
 
+        /// <summary>What may help when a game keeps running below full speed (the bottom bar adds it to its notice),
+        /// or null for none.</summary>
+        string? SlowSpeedHint { get; }
+
         /// <summary>
         /// When true, the readback path reads the entire FBO (fboWidth × fboHeight) rather
         /// than the dimensions reported by retro_video_refresh. Use for cores like vecx that

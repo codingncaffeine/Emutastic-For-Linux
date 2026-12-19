@@ -37,6 +37,9 @@ namespace Emutastic.Emulator
         const uint ENV_GET_VARIABLE_UPDATE = 17;
         const uint ENV_GET_CORE_OPTIONS_VERSION = 52;
         const uint ENV_GET_LOG_INTERFACE = 27;
+        const uint ENV_SET_MESSAGE = 6;                       // retro_message { msg, frames }
+        const uint ENV_GET_MESSAGE_INTERFACE_VERSION = 59;    // 1: SET_MESSAGE_EXT understood
+        const uint ENV_SET_MESSAGE_EXT = 60;                  // retro_message_ext { msg, duration ms, ..., target, type, progress }
         const uint ENV_GET_CORE_ASSETS_DIRECTORY = 30;
         const uint ENV_GET_SAVE_DIRECTORY = 31;
         const uint ENV_SET_DISK_CONTROL_INTERFACE = 13;
@@ -1115,6 +1118,18 @@ namespace Emutastic.Emulator
                         hwRb = $" hwReadback={_hwReadbackMs:F2}ms(issue={issueMs:F2} map={mapMs:F2}=sync{mapcallMs:F2}+copy{copyMs:F2})";
                     }
                     Trace.WriteLine($"[Emu] DECOUPLED emu={_frameMsEma:F2}ms(~{fps:F1}fps) target={targetFrameMs:F1}ms coreRun={_coreRunMsEma:F2}ms audioAdded={_audioAddedMsEma:F2}ms paceWait={_paceWaitMsEma:F1}ms cushionWait={_cushionWaitMsEma:F1}ms DRC q={qms:F0}ms ratio={ratio:F5} underruns={underruns}{hwRb} vid(valid={_vidValid} dupe={_vidDupes})");
+
+                    // Below full speed: the loop under the game's rate while the sound runs dry with the rate
+                    // correction at its floor, for two windows in a row (a loading hitch is one). Once a session.
+                    bool slow = !_paused && fps > 0 && fps < 0.97 * (1000.0 / targetFrameMs) && qms < 40 && ratio <= 0.9952;
+                    _slowWindows = slow ? _slowWindows + 1 : 0;
+                    if (_slowWindows >= 2 && !_slowNoticeShown)
+                    {
+                        _slowNoticeShown = true;
+                        string hint = _handler.SlowSpeedHint is { } h ? $": {h}" : "";
+                        Trace.WriteLine($"[Emu] below full speed ({fps:F1} of {1000.0 / targetFrameMs:F1} fps)");
+                        ShowDiskMessage($"Running below full speed ({fps:F0} of {1000.0 / targetFrameMs:F0} fps){hint}", 8);
+                    }
                 }
                 if (!_paused && (++_srmAutoSaveTick % 600) == 0) SaveSram();
             }
@@ -2082,6 +2097,37 @@ namespace Emutastic.Emulator
                 case ENV_GET_CORE_ASSETS_DIRECTORY:
                     if (data != IntPtr.Zero) Marshal.WriteIntPtr(data, _coreAssetsDirPtr);
                     return true;
+                case ENV_SET_MESSAGE:
+                {
+                    // A message for the player, shown in the bottom bar for its number of frames (as the disc-swap ones).
+                    if (data == IntPtr.Zero) return false;
+                    string? msg = Marshal.PtrToStringUTF8(Marshal.ReadIntPtr(data));
+                    uint frames = (uint)Marshal.ReadInt32(data, IntPtr.Size);
+                    if (string.IsNullOrWhiteSpace(msg)) return true;
+                    Trace.WriteLine($"[Core message] {msg}");
+                    double fps = TargetFps > 0 ? TargetFps : 60.0;
+                    ShowDiskMessage(msg, Math.Max(1, (int)Math.Ceiling(frames / fps)));
+                    return true;
+                }
+                case ENV_GET_MESSAGE_INTERFACE_VERSION:
+                    if (data != IntPtr.Zero) Marshal.WriteInt32(data, 1);
+                    return true;
+                case ENV_SET_MESSAGE_EXT:
+                {
+                    // retro_message_ext: msg (pointer), duration (ms), priority, level, target, type, progress (int8).
+                    if (data == IntPtr.Zero) return false;
+                    string? msg = Marshal.PtrToStringUTF8(Marshal.ReadIntPtr(data));
+                    int o = IntPtr.Size;
+                    uint durationMs = (uint)Marshal.ReadInt32(data, o);
+                    int target = Marshal.ReadInt32(data, o + 12);   // 0 all, 1 OSD, 2 log
+                    sbyte progress = (sbyte)Marshal.ReadByte(data, o + 20);
+                    if (string.IsNullOrWhiteSpace(msg)) return true;
+                    Trace.WriteLine($"[Core message] {msg}");
+                    if (target == 2) return true;
+                    if (progress >= 0 && progress <= 100) msg = $"{msg} {progress}%";
+                    ShowDiskMessageMs(msg, (int)Math.Max(500u, durationMs));
+                    return true;
+                }
                 case ENV_GET_LOG_INTERFACE:
                     // retro_log_callback is a single function-pointer field; hand the core our logger.
                     if (data != IntPtr.Zero) Marshal.WriteIntPtr(data, Marshal.GetFunctionPointerForDelegate(_logCb));
@@ -3063,6 +3109,16 @@ namespace Emutastic.Emulator
         {
             _diskMsg = msg;
             _diskMsgUntil = Stopwatch.GetTimestamp() + seconds * Stopwatch.Frequency;
+        }
+
+        // The below-full-speed notice: consecutive slow 10 s windows, and whether it was shown this session.
+        private int _slowWindows;
+        private bool _slowNoticeShown;
+
+        private void ShowDiskMessageMs(string msg, int milliseconds)
+        {
+            _diskMsg = msg;
+            _diskMsgUntil = Stopwatch.GetTimestamp() + milliseconds * Stopwatch.Frequency / 1000;
         }
 
         /// <summary>The active disc-swap OSD message, or null if none is currently showing.</summary>
