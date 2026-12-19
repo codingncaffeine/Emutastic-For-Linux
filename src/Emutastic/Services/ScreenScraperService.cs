@@ -308,7 +308,12 @@ namespace Emutastic.Services
             // Xbox 360 packages are named by a hash: the game's name from the package header too.
             if (console == "Xbox 360" && Path.GetExtension(name).Length == 0
                 && Xbox360Content.ReadPackage(romPath) is { IsGame: true } package && package.Name.Length > 0)
+            {
                 yield return package.Name;
+                // ScreenScraper's names carry no trademark signs, and a name with one never matches.
+                string plain = System.Text.RegularExpressions.Regex.Replace(package.Name, "\\s*[™®©]", "").Trim();
+                if (plain.Length > 0 && plain != package.Name) yield return plain;
+            }
         }
 
         private static readonly Dictionary<string, string> NumeralArabicToRoman = new()
