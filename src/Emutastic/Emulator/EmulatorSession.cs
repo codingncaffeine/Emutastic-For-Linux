@@ -2119,13 +2119,14 @@ namespace Emutastic.Emulator
                     string? msg = Marshal.PtrToStringUTF8(Marshal.ReadIntPtr(data));
                     int o = IntPtr.Size;
                     uint durationMs = (uint)Marshal.ReadInt32(data, o);
+                    uint priority = (uint)Marshal.ReadInt32(data, o + 4);
                     int target = Marshal.ReadInt32(data, o + 12);   // 0 all, 1 OSD, 2 log
                     sbyte progress = (sbyte)Marshal.ReadByte(data, o + 20);
                     if (string.IsNullOrWhiteSpace(msg)) return true;
                     Trace.WriteLine($"[Core message] {msg}");
                     if (target == 2) return true;
                     if (progress >= 0 && progress <= 100) msg = $"{msg} {progress}%";
-                    ShowDiskMessageMs(msg, (int)Math.Max(500u, durationMs));
+                    ShowCoreMessage(msg, (int)Math.Max(500u, durationMs), priority);
                     return true;
                 }
                 case ENV_GET_LOG_INTERFACE:
@@ -3109,6 +3110,7 @@ namespace Emutastic.Emulator
         {
             _diskMsg = msg;
             _diskMsgUntil = Stopwatch.GetTimestamp() + seconds * Stopwatch.Frequency;
+            _diskMsgPriority = 0;
         }
 
         // The below-full-speed notice: consecutive slow 10 s windows, and whether it was shown this session.
@@ -3119,6 +3121,17 @@ namespace Emutastic.Emulator
         {
             _diskMsg = msg;
             _diskMsgUntil = Stopwatch.GetTimestamp() + milliseconds * Stopwatch.Frequency / 1000;
+            _diskMsgPriority = 0;
+        }
+
+        // A core message (SET_MESSAGE_EXT) of lower priority than the one showing waits until that one ends, so a
+        // notice the core repeats (Xbox 360's "Building shader cache...") does not cut an achievement pop-up short.
+        private uint _diskMsgPriority;
+        private void ShowCoreMessage(string msg, int milliseconds, uint priority)
+        {
+            if (ActiveDiskMessage != null && priority < _diskMsgPriority) return;
+            ShowDiskMessageMs(msg, milliseconds);
+            _diskMsgPriority = priority;
         }
 
         /// <summary>The active disc-swap OSD message, or null if none is currently showing.</summary>
