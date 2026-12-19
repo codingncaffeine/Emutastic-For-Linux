@@ -714,6 +714,29 @@ namespace Emutastic.Services
             return http;
         }
 
+        /// <summary>XboxUnity's name for a title ID (community-entered: used only where the alternative is a hash).
+        /// Null when it has none or can't be reached.</summary>
+        public async Task<string?> XboxUnityTitleNameAsync(uint titleId)
+        {
+            try
+            {
+                string json = await XboxUnityHttp.GetStringAsync(
+                    $"https://xboxunity.net/Resources/Lib/TitleList.php?page=0&count=1&search={titleId:X8}&sort=3&direction=1&category=0&filter=0");
+                using var doc = System.Text.Json.JsonDocument.Parse(json);
+                if (!doc.RootElement.TryGetProperty("Items", out var items)) return null;
+                foreach (var item in items.EnumerateArray())
+                    if (item.TryGetProperty("TitleID", out var id) && string.Equals(id.GetString(), $"{titleId:X8}", StringComparison.OrdinalIgnoreCase)
+                        && item.TryGetProperty("Name", out var n) && n.GetString() is { Length: > 0 } name)
+                        return name.Trim();
+                return null;
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Trace.WriteLine($"[Artwork] XboxUnity name failed for title {titleId:X8}: {ex.Message}");
+                return null;
+            }
+        }
+
         // XboxUnity: the list of covers for the title, the chosen cover's front saved as {cacheKey}.jpg.
         private async Task<string?> FetchXboxUnityCoverAsync(uint titleId, string cacheKey, string console)
         {

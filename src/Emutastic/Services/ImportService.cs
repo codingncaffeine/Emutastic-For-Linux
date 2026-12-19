@@ -1126,7 +1126,7 @@ namespace Emutastic.Services
 
             if (_knownPaths.Contains(romPath)) { ImportLog($"[{fileName}] SKIPPED — path already in DB"); return; }
 
-            StatusChanged?.Invoke($"Importing {fileName}…");
+            StatusChanged?.Invoke($"Importing {overrideTitle ?? fileName}…");
 
             string manufacturer = RomService.DetectManufacturer(console);
             string title = overrideTitle ?? RomService.CleanTitle(fileName);
@@ -1301,8 +1301,7 @@ namespace Emutastic.Services
                         game.CoverArtPath = artworkPath;
 
                         // A Triforce game keeps the title from its file (the arcade lookup returns odd casing).
-                        if (metadata != null && !string.IsNullOrWhiteSpace(metadata.Title) && triforce == null)
-                            game.Title = metadata.Title;
+                        if (triforce == null) await ApplyRecognizedTitleAsync(game, metadata, romPath, overrideTitle != null);
                         PersistMetadataFields(game, metadata);
 
                         GameImported?.Invoke(game);
@@ -1310,8 +1309,7 @@ namespace Emutastic.Services
                     else if (ssArtPath != null || existingSS != null)
                     {
                         // A Triforce game keeps the title from its file (the arcade lookup returns odd casing).
-                        if (metadata != null && !string.IsNullOrWhiteSpace(metadata.Title) && triforce == null)
-                            game.Title = metadata.Title;
+                        if (triforce == null) await ApplyRecognizedTitleAsync(game, metadata, romPath, overrideTitle != null);
                         PersistMetadataFields(game, metadata);
                         GameImported?.Invoke(game);
                     }
@@ -1321,6 +1319,7 @@ namespace Emutastic.Services
                         // arcade metadata — persist those fields before falling
                         // through to the attempt counter. Otherwise arcade
                         // imports without cover art lose their Genre / Description.
+                        if (triforce == null) await ApplyRecognizedTitleAsync(game, metadata, romPath, overrideTitle != null);
                         PersistMetadataFields(game, metadata);
                         _db.IncrementArtworkAttempts(game.Id);
                     }
@@ -1639,6 +1638,35 @@ namespace Emutastic.Services
         /// ImportRomFileAsync, not ArtworkFetchService) actually persist the
         /// fields the network sources returned, not just the title.
         /// </summary>
+        /// <summary>
+        /// The game's name when it is recognized. A title taken from the file name gives way to a name a lookup
+        /// recognized (ScreenScraper, OpenVGDB: never the file-name fallback), saved to the library. A title read from
+        /// the game's own content (an Xbox 360 package header) stays. A title still made of a hash (an Xbox 360 package
+        /// or disc named by one) takes XboxUnity's name for the game's title ID. A title the user set is never changed.
+        /// </summary>
+        private async Task ApplyRecognizedTitleAsync(Game game, ArtworkResult? metadata, string romPath, bool titleFromContent)
+        {
+            if (game.TitleLocked) return;
+            string fileTitle = RomService.CleanTitle(Path.GetFileName(romPath));
+            string? recognized = metadata?.Title?.Trim();
+            bool isRecognition = !string.IsNullOrWhiteSpace(recognized)
+                && !string.Equals(recognized, fileTitle, StringComparison.Ordinal)
+                && !LooksLikeHash(recognized!);
+            string? name = null;
+            if (!titleFromContent && isRecognition) name = recognized;
+            else if (LooksLikeHash(game.Title) && game.Console == "Xbox 360"
+                     && await Task.Run(() => Xbox360Content.TitleId(romPath)) is uint titleId)
+                name = await _artwork.XboxUnityTitleNameAsync(titleId);
+            if (string.IsNullOrWhiteSpace(name) || name == game.Title) return;
+            ImportLog($"[{Path.GetFileName(romPath)}] title \"{game.Title}\" -> \"{name}\"");
+            game.Title = name;
+            _db.UpdateTitle(game.Id, name);
+        }
+
+        // A name made of a hash: 16 or more hex digits and nothing else (Xbox 360 packages are named so).
+        private static bool LooksLikeHash(string? title)
+            => title is { Length: >= 16 } && title.All(Uri.IsHexDigit);
+
         private void PersistMetadataFields(Game game, ArtworkResult? metadata)
         {
             if (metadata == null) return;

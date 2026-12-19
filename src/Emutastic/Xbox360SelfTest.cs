@@ -159,6 +159,9 @@ namespace Emutastic
                 Console.WriteLine($"library: {grp.Key}: {grp.Count()} games, {grp.Count(g => !string.IsNullOrEmpty(g.CoverArtPath) && File.Exists(g.CoverArtPath))} with a cover");
             foreach (var g in games.Where(g => string.IsNullOrEmpty(g.CoverArtPath)))
                 Console.WriteLine($"  no cover: {g.Title} (title {Xbox360Content.TitleId(g.RomPath):X8})");
+            // Online: XboxUnity's name for a title ID (used for titles still made of a hash).
+            string? unityName = new ArtworkService().XboxUnityTitleNameAsync(0x4D5307D5).GetAwaiter().GetResult();
+            Check("XboxUnity names title 4D5307D5", unityName == "Gears of War", $"\"{unityName}\"");
             var core = new CoreManager(App.Configuration);
             var first = games.FirstOrDefault(g => g.Console == "Xbox 360");
             string? corePath = first == null ? null : core.GetCorePathForGame(first);
