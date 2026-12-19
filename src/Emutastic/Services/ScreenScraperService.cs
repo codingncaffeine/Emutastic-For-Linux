@@ -305,6 +305,10 @@ namespace Emutastic.Services
             // Xbox discs rebuilt with extract-xiso carry ".xiso.iso"; ScreenScraper knows the dump's own ".iso" name.
             if (console == "Xbox" && name.EndsWith(".xiso.iso", StringComparison.OrdinalIgnoreCase))
                 yield return name[..^".xiso.iso".Length] + ".iso";
+            // Xbox 360 packages are named by a hash: the game's name from the package header too.
+            if (console == "Xbox 360" && Path.GetExtension(name).Length == 0
+                && Xbox360Content.ReadPackage(romPath) is { IsGame: true } package && package.Name.Length > 0)
+                yield return package.Name;
         }
 
         private static readonly Dictionary<string, string> NumeralArabicToRoman = new()
