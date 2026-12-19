@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Reflection;
@@ -75,6 +76,38 @@ namespace Emutastic.Services
                 return $"ended by {name}";
             }
             return $"exit code {code}";
+        }
+
+        // The kernel's graphics-driver lines since the game started (an NVIDIA Xid for this process, an amdgpu ring
+        // timeout or reset, an Intel GPU hang), for the log of a game that ended without its normal shutdown: a bug
+        // report needs them, and users rarely know where to find them. Empty when the journal cannot be read.
+        private static List<string> GpuDriverLines(DateTime since, int pid)
+        {
+            var lines = new List<string>();
+            try
+            {
+                var psi = new ProcessStartInfo("journalctl")
+                {
+                    RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false,
+                };
+                foreach (var a in new[] { "-k", "--no-pager", "-o", "short-iso",
+                                          "--since", since.ToString("yyyy-MM-dd HH:mm:ss") })
+                    psi.ArgumentList.Add(a);
+                using var j = Process.Start(psi);
+                if (j == null) return lines;
+                var read = j.StandardOutput.ReadToEndAsync();
+                if (!j.WaitForExit(3000)) { try { j.Kill(); } catch { } return lines; }
+                foreach (string line in read.Result.Split('\n'))
+                {
+                    bool nvidia = line.Contains("NVRM: Xid") && line.Contains($"pid={pid},");
+                    bool amd = line.Contains("amdgpu") &&
+                               (line.Contains("timeout") || line.Contains("reset") || line.Contains("fault"));
+                    bool intel = (line.Contains("i915") || line.Contains(" xe ")) && line.Contains("GPU HANG");
+                    if (nvidia || amd || intel) lines.Add(line.Trim());
+                }
+            }
+            catch (Exception ex) { Trace.WriteLine($"[Launcher] kernel log not read: {ex.Message}"); }
+            return lines;
         }
 
         /// <summary>Send one protocol line to the running host for <paramref name="gameId"/> (no-op if gone).</summary>
@@ -263,6 +296,7 @@ namespace Emutastic.Services
                 psi.Environment["MESA_SHADER_CACHE_MAX_SIZE"] = "12G";
 
             Process proc;
+            DateTime startedAt = DateTime.Now.AddSeconds(-1);
             try { proc = Process.Start(psi)!; }
             catch (Exception ex)
             {
@@ -278,6 +312,7 @@ namespace Emutastic.Services
             // Cloud sync: arm the "Every N minutes during play" uploader for this session.
             // No-op unless the user picked periodic timing.
             if (game != null) { try { GitHubSyncService.Instance.StartPeriodicSync(game); } catch { } }
+            int hostPid = proc.Id;
             Trace.WriteLine($"[Launcher] game host pid={proc.Id} core={corePath} rom={romPath}");
 
             // Drain the child's stdout continuously (a full pipe would block the child) and act on
@@ -345,6 +380,10 @@ namespace Emutastic.Services
                     string how = HowItEnded(proc);
                     Trace.WriteLine($"[Launcher] the game ended without its normal shutdown: {how}" +
                                     (fatalReason != null ? $"; the core's fatal error: {fatalReason}" : ""));
+                    var gpuLines = GpuDriverLines(startedAt, hostPid);
+                    Trace.WriteLine(gpuLines.Count == 0
+                        ? "[Launcher] the kernel logged no graphics driver errors for the game"
+                        : "[Launcher] the kernel's graphics driver lines for the game:\n  " + string.Join("\n  ", gpuLines));
                     string logs = Path.Combine(AppPaths.GetFolder("Logs"), "emulator-host.log");
                     string text = (game != null ? $"\"{game.Title}\" stopped" : "The game stopped") +
                                   (fatalReason != null ? $": {fatalReason}" : $" unexpectedly ({how})") +
