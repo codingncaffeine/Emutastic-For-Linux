@@ -964,14 +964,17 @@ namespace Emutastic.Services
         /// Returns the ID of an existing game with the given RomHash and Console, or null if none.
         /// Used during import to prevent creating duplicates for ~ alternate title ROMs.
         /// </summary>
-        public int? GetExistingGameIdByHash(string hash, string console)
+        // Another game of the console with this hash. `exceptId` (the game just hashed) is never the answer: two
+        // copies hashed at once each found only themselves when the query could return the asking row.
+        public int? GetExistingGameIdByHash(string hash, string console, int? exceptId = null)
         {
             if (string.IsNullOrEmpty(hash)) return null;
             using var connection = OpenConnection();
             var cmd = connection.CreateCommand();
-            cmd.CommandText = "SELECT Id FROM Games WHERE RomHash = $hash AND Console = $console LIMIT 1;";
+            cmd.CommandText = "SELECT Id FROM Games WHERE RomHash = $hash AND Console = $console AND Id <> $except ORDER BY Id LIMIT 1;";
             cmd.Parameters.AddWithValue("$hash", hash);
             cmd.Parameters.AddWithValue("$console", console);
+            cmd.Parameters.AddWithValue("$except", exceptId ?? -1);
             var result = cmd.ExecuteScalar();
             return result != null ? Convert.ToInt32(result) : null;
         }

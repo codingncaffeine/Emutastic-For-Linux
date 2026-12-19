@@ -1073,12 +1073,15 @@ namespace Emutastic.Services
 
                 // Check if another game with the same hash already exists (~ alternate title ROMs).
                 // If so, delete this duplicate and skip artwork fetch.
-                int? existingId = _db.GetExistingGameIdByHash(hash, console);
-                if (existingId != null && existingId.Value != game.Id)
+                // The oldest entry stays: two copies hashed at once may each see the other, so the newer one (the
+                // higher id) goes, whichever task gets here.
+                int? existingId = _db.GetExistingGameIdByHash(hash, console, game.Id);
+                if (existingId != null)
                 {
-                    _db.DeleteGame(game.Id);
-                    ImportLog($"[{System.IO.Path.GetFileName(romPath)}] DUPLICATE of id={existingId.Value}, deleted id={game.Id}");
-                    return;
+                    int keep = Math.Min(existingId.Value, game.Id), drop = Math.Max(existingId.Value, game.Id);
+                    _db.DeleteGame(drop);
+                    ImportLog($"[{System.IO.Path.GetFileName(romPath)}] DUPLICATE: kept id={keep}, deleted id={drop}");
+                    if (drop == game.Id) return;
                 }
 
                 // ── Discover existing artwork on disk before hitting the network ──
@@ -1219,12 +1222,13 @@ namespace Emutastic.Services
                         _db.UpdateHash(game.Id, hash);
 
                         // Same dedupe as the import path: collapse alternate-title ROMs that hash equal.
-                        int? existingId = _db.GetExistingGameIdByHash(hash, game.Console);
-                        if (existingId != null && existingId.Value != game.Id)
+                        int? existingId = _db.GetExistingGameIdByHash(hash, game.Console, game.Id);
+                        if (existingId != null)
                         {
-                            _db.DeleteGame(game.Id);
-                            ImportLog($"Resume: [{game.Title}] DUPLICATE of id={existingId.Value}, deleted id={game.Id}");
-                            return;
+                            int keep = Math.Min(existingId.Value, game.Id), drop = Math.Max(existingId.Value, game.Id);
+                            _db.DeleteGame(drop);
+                            ImportLog($"Resume: [{game.Title}] DUPLICATE: kept id={keep}, deleted id={drop}");
+                            if (drop == game.Id) return;
                         }
 
                         int d = Interlocked.Increment(ref done);
