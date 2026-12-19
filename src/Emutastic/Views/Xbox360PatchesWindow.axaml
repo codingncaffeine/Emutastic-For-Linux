@@ -22,6 +22,7 @@
         <TextBlock Grid.Row="4" Name="StatusText" TextWrapping="Wrap" Margin="0,8,0,0" FontSize="12"
                    Foreground="{DynamicResource TextSecondaryBrush}"/>
         <StackPanel Grid.Row="5" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8" Margin="0,10,0,0">
+            <Button Name="DownloadBtn" Content="Download game data" Theme="{DynamicResource PrimaryButtonStyle}" IsVisible="False"/>
             <Button Name="SaveBtn" Content="Save" Theme="{DynamicResource PrimaryButtonStyle}" IsEnabled="False"/>
             <Button Name="CloseBtn" Content="Close" Theme="{DynamicResource SecondaryButtonStyle}"/>
         </StackPanel>

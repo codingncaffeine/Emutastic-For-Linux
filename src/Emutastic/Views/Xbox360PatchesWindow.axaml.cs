@@ -38,6 +38,9 @@ public partial class Xbox360PatchesWindow : Window
         })
         .Where(s => s != null)!);
 
+    /// <summary>Test hook: the Download button, as the player presses it.</summary>
+    internal Task TestDownloadAsync() => DownloadAsync();
+
     /// <summary>Test hook: turns the named patch on or off and saves, as the player would.</summary>
     internal void TestChoose(string name, bool on)
     {
@@ -56,6 +59,7 @@ public partial class Xbox360PatchesWindow : Window
         this.FindControl<TextBlock>("HeaderTitle")!.Text = $"Patches for {game.Title}";
         this.FindControl<Button>("CloseBtn")!.Click += (_, _) => Close();
         this.FindControl<Button>("SaveBtn")!.Click += (_, _) => Save();
+        this.FindControl<Button>("DownloadBtn")!.Click += async (_, _) => await DownloadAsync();
         Opened += async (_, _) => await LoadAsync();
     }
 
@@ -68,10 +72,12 @@ public partial class Xbox360PatchesWindow : Window
         {
             if (!XeniaGameData.IsInstalled)
             {
-                info.Text = "The Xbox 360 game data is not installed. Download it in Preferences, Cores / Extras, " +
-                            "under Xbox 360 Game Data.";
+                info.Text = "The patches and the compatibility list come with the Xbox 360 game data (about 2 MB), " +
+                            "which is not downloaded yet. It is kept up to date from Preferences, Cores / Extras.";
+                this.FindControl<Button>("DownloadBtn")!.IsVisible = true;
                 return;
             }
+            this.FindControl<Button>("DownloadBtn")!.IsVisible = false;
             string rom = _game.RomPath ?? "";
             var read = await Task.Run(() =>
             {
@@ -124,6 +130,24 @@ public partial class Xbox360PatchesWindow : Window
         }
         catch (Exception ex) { info.Text = $"The game's patches could not be read: {ex.Message}"; }
         finally { _firstLoad.TrySetResult(); }
+    }
+
+    // The game data download from here, then the game's entry read again.
+    private async Task DownloadAsync()
+    {
+        var btn = this.FindControl<Button>("DownloadBtn")!;
+        var status = this.FindControl<TextBlock>("StatusText")!;
+        btn.IsEnabled = false;
+        try
+        {
+            await Task.Run(() => XeniaGameData.InstallAsync((_, msg) =>
+                Avalonia.Threading.Dispatcher.UIThread.Post(() => status.Text = msg)));
+            status.Text = "The Xbox 360 game data is installed.";
+            this.FindControl<TextBlock>("HeaderInfo")!.Text = "";
+            await LoadAsync();
+        }
+        catch (Exception ex) { status.Text = $"The game data could not be downloaded: {ex.Message}"; }
+        finally { btn.IsEnabled = true; }
     }
 
     private static string CompatHint(string state) => state switch

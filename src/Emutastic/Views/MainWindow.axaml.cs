@@ -1585,8 +1585,15 @@ public partial class MainWindow : Window
         var win = new Xbox360PatchesWindow(game, AddonStatus);
         win.Show(this);
         await win.FirstLoad;
+        await Task.Delay(300);   // laid out, so buttons made visible by the load are described
         lines.Add("--- opened ---");
         lines.Add(win.Describe());
+        if (Environment.GetEnvironmentVariable("EMUTASTIC_TEST_PATCHES_DOWNLOAD") == "1")
+        {
+            await win.TestDownloadAsync();
+            lines.Add("--- after Download ---");
+            lines.Add(win.Describe());
+        }
         if (Environment.GetEnvironmentVariable("EMUTASTIC_TEST_PATCHES_ON") is { Length: > 0 } on)
         {
             foreach (string name in on.Split('|')) win.TestChoose(name, true);

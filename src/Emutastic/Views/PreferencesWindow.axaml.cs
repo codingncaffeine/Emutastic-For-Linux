@@ -2246,6 +2246,8 @@ public partial class PreferencesWindow : Window
         {
             var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             try { foreach (var f in System.IO.Directory.EnumerateFiles(coresFolder, "*.so")) set.Add(System.IO.Path.GetFileName(f)); } catch { }
+            // Cores that ship inside the app run from BundledCores when the Cores folder has none (CoreManager.Resolve).
+            try { foreach (var f in System.IO.Directory.EnumerateFiles(Services.CoreManager.BundledCoresFolder, "*.so")) set.Add(System.IO.Path.GetFileName(f)); } catch { }
             return set;
         });
         if (!this.FindControl<Grid>("PanelCores")!.IsVisible) { _coresBuilding = false; return; }
