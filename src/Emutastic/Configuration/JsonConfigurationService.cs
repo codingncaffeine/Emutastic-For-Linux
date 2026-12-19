@@ -250,6 +250,12 @@ namespace Emutastic.Configuration
                 // The runtime parser already falls back gracefully, but the bad
                 // entry would otherwise persist in the file forever.
                 ScrubPerConsoleSpacing();
+
+                // The Screenshots and Recordings folders chosen in Preferences: applied for every process that
+                // loads the configuration (the game runs in a process of its own), not only when they change.
+                var prefs = _data.UserPreferences;
+                AppPaths.SetScreenshotsFolder(prefs?.ScreenshotsFolder);
+                AppPaths.SetRecordingsFolder(prefs?.RecordingsFolder);
             }
             catch (Exception ex)
             {
