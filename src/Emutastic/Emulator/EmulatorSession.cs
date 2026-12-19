@@ -76,26 +76,19 @@ namespace Emutastic.Emulator
         // ── Rumble (upstream OnSetRumbleState): struct retro_rumble_interface is a single
         //    set_rumble_state function pointer. effect 0 = RETRO_RUMBLE_STRONG (low-freq/left),
         //    1 = RETRO_RUMBLE_WEAK (high-freq/right). Cores send each motor independently, so
-        //    P1 accumulates both before applying (upstream tracks accumulators for port 0 only).
+        //    each port keeps both motors' last values and applies the pair (a call for one motor
+        //    must not stop the other: Xbox 360 games run both on any of the four pads).
         //    Providing the interface also matters beyond vibration: Reicast/Flycast won't
         //    initialise maple-bus sub-peripherals (VMU, Purupuru) without it. ─────────────────
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate bool SetRumbleStateFn(uint port, uint effect, ushort strength);
         private readonly SetRumbleStateFn _rumbleCb;   // kept alive; handed to the core via GET_RUMBLE_INTERFACE
-        private ushort _rumbleStrong, _rumbleWeak;     // P1 motor accumulators
+        private readonly ushort[] _rumbleStrong = new ushort[4], _rumbleWeak = new ushort[4];   // per-port motor accumulators
 
         private bool OnSetRumbleState(uint port, uint effect, ushort strength)
         {
             if (port >= 4) return true;
-            if (port == 0)
-            {
-                if (effect == 0) _rumbleStrong = strength; else _rumbleWeak = strength;
-                _input.SetRumble(0, _rumbleStrong, _rumbleWeak);
-            }
-            else
-                // Ports 1-3: apply directly (no cross-frame accumulation, upstream parity)
-                _input.SetRumble((int)port,
-                    effect == 0 ? strength : (ushort)0,
-                    effect == 1 ? strength : (ushort)0);
+            if (effect == 0) _rumbleStrong[port] = strength; else _rumbleWeak[port] = strength;
+            _input.SetRumble((int)port, _rumbleStrong[port], _rumbleWeak[port]);
             return true;
         }
 
