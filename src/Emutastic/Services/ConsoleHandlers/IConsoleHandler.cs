@@ -152,6 +152,12 @@ namespace Emutastic.Services.ConsoleHandlers
         void OnCoreInitialized(LibretroCore core);
 
         /// <summary>
+        /// Null when the console's core makes save states; otherwise why it cannot, shown when a save or load is
+        /// asked for (and the controls page leaves out the save-state chords).
+        /// </summary>
+        string? NoSaveStatesReason { get; }
+
+        /// <summary>
         /// When true, the readback path reads the entire FBO (fboWidth × fboHeight) rather
         /// than the dimensions reported by retro_video_refresh. Use for cores like vecx that
         /// render game content across the full square FBO and rely on aspect_ratio for display.

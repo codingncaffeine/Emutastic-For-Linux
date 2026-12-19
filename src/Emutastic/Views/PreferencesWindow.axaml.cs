@@ -2332,6 +2332,7 @@ public partial class PreferencesWindow : Window
         ("PS2",    "PlayStation 2",      "ps2", null),
         ("Xbox",   "Xbox",               "xbox", null),
         ("Xbox 360", "Xbox 360",         "xbox360", null),
+        (Services.Xbox360DatNames.PackageDatTag, "Xbox 360 (Arcade, indie, add-ons)", null, Services.Xbox360DatNames.PackageDatUrl),
         ("TGCD",   "TurboGrafx-CD",     "pce", null),
         ("3DO",    "3DO",                "3do", null),
         ("CDi",    "Philips CD-i",       "cdi", null),
@@ -2577,36 +2578,8 @@ public partial class PreferencesWindow : Window
             try
             {
                 string url = directUrl ?? $"http://redump.org/datfile/{slug}/";
-                byte[] bytes = await Task.Run(async () =>
-                {
-                    using var http = new System.Net.Http.HttpClient();
-                    http.DefaultRequestHeaders.Add("User-Agent", "Emutastic");
-                    return await http.GetByteArrayAsync(url);
-                });
-                bar.Value = 90;
-
-                // redump.org serves DATs as a .zip (Content-Type: application/zip)
-                // containing a single .dat. The DAT matcher parses the saved file
-                // as raw XML, so unwrap the archive before writing — otherwise the
-                // saved "{tag}.dat" is a zip the matcher silently fails to load.
-                // Direct GitHub URLs (Arcade/NeoGeo/NGP/…) are already raw .dat/.xml.
-                if (bytes.Length > 4 && bytes[0] == (byte)'P' && bytes[1] == (byte)'K' &&
-                    bytes[2] == 0x03 && bytes[3] == 0x04)
-                {
-                    using var zipMs   = new System.IO.MemoryStream(bytes);
-                    using var archive = new System.IO.Compression.ZipArchive(zipMs, System.IO.Compression.ZipArchiveMode.Read);
-                    var entry = archive.Entries.FirstOrDefault(e =>
-                                    e.Name.EndsWith(".dat", StringComparison.OrdinalIgnoreCase) ||
-                                    e.Name.EndsWith(".xml", StringComparison.OrdinalIgnoreCase))
-                                ?? archive.Entries.FirstOrDefault();
-                    if (entry == null) throw new Exception("Downloaded archive was empty.");
-                    using var entryStream = entry.Open();
-                    using var outMs       = new System.IO.MemoryStream();
-                    await entryStream.CopyToAsync(outMs);
-                    bytes = outMs.ToArray();
-                }
-
-                await System.IO.File.WriteAllBytesAsync(datPath, bytes);
+                // redump.org's zips are unwrapped to their .dat (Services.DatDownloader).
+                await Task.Run(() => Services.DatDownloader.DownloadAsync(url, datPath));
                 bar.Value = 100; bar.IsVisible = false;
                 status.Text = "Present"; status.Foreground = new SolidColorBrush(Color.Parse("#30D158"));
                 btn.Content = "Re-download";
@@ -3004,13 +2977,20 @@ public partial class PreferencesWindow : Window
         // Frontend-only rebindable actions (upstream parity), all captured as chords. Save/Load State
         // apply to every console (defaults L3+R2 / L3+L2); Disk Swap only where the core exposes the
         // libretro disk-control interface (default L3+Start).
-        panel.Children.Add(new TextBlock { Text = "FRONTEND", FontSize = 10, FontWeight = FontWeight.SemiBold,
-            FontFamily = Font("PrimaryFont"), Foreground = Brush("TextMutedBrush"), Margin = new Thickness(0, 12, 0, 4) });
-        panel.Children.Add(new Avalonia.Controls.Shapes.Rectangle { Height = 1, Fill = Brush("BorderNormalBrush"), Margin = new Thickness(0, 0, 0, 6) });
-        panel.Children.Add(BuildMappingRow("Save State"));
-        panel.Children.Add(BuildMappingRow("Load State"));
+        // Save/Load State only where the console has save states (not the Xbox 360: Xenia has none); the
+        // heading only over rows.
+        var frontendRows = new List<string>();
+        if (Services.ConsoleHandlers.ConsoleHandlerFactory.Create(_currentConsole).NoSaveStatesReason == null)
+            frontendRows.AddRange(new[] { "Save State", "Load State" });
         if (Emulator.EmulatorSession.ConsoleSupportsDiskSwap(_currentConsole))
-            panel.Children.Add(BuildMappingRow("Disk Swap"));
+            frontendRows.Add("Disk Swap");
+        if (frontendRows.Count > 0)
+        {
+            panel.Children.Add(new TextBlock { Text = "FRONTEND", FontSize = 10, FontWeight = FontWeight.SemiBold,
+                FontFamily = Font("PrimaryFont"), Foreground = Brush("TextMutedBrush"), Margin = new Thickness(0, 12, 0, 4) });
+            panel.Children.Add(new Avalonia.Controls.Shapes.Rectangle { Height = 1, Fill = Brush("BorderNormalBrush"), Margin = new Thickness(0, 0, 0, 6) });
+            foreach (string row in frontendRows) panel.Children.Add(BuildMappingRow(row));
+        }
         RefreshAllRows();
     }
 

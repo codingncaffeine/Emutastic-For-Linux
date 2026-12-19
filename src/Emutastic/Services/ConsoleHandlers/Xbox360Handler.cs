@@ -22,6 +22,10 @@ namespace Emutastic.Services.ConsoleHandlers
         // since the last run: the sound device's queue has to be the clock (see PspHandler).
         public override bool PaceByAudioBackpressure => true;
 
+        // Xenia cannot capture a running game's state (PLAN D13): the game's own saves are the way.
+        public override string? NoSaveStatesReason =>
+            "Xbox 360 games have no save states: save in the game instead";
+
         public override void ConfigureControllerPorts(LibretroCore core)
         {
             for (uint port = 0; port < 4; port++)

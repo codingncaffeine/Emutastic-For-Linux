@@ -568,8 +568,10 @@ namespace Emutastic.Services
                 if (package != null)
                 {
                     lock (_x360AddOns) _x360Games.TryAdd(package.TitleId, package.Name);
-                    ImportLog($"[{name}] Xbox 360 {Xbox360Content.Kind(package.ContentType)} \"{package.Name}\" (title {package.TitleId:X8})");
-                    await ImportRomFileAsync(file, "Xbox 360", name, overrideTitle: package.Name);
+                    string? standard = await Xbox360StandardNameAsync(file);
+                    ImportLog($"[{name}] Xbox 360 {Xbox360Content.Kind(package.ContentType)} \"{package.Name}\" (title {package.TitleId:X8})"
+                              + (standard != null ? $", DAT name \"{standard}\"" : ""));
+                    await ImportRomFileAsync(file, "Xbox 360", name, overrideTitle: standard ?? package.Name);
                     return true;
                 }
             }
@@ -585,8 +587,10 @@ namespace Emutastic.Services
                         && System.Text.RegularExpressions.Regex.Match(Path.GetFileNameWithoutExtension(file),
                             @"[\(\[]\s*(?:disc|disk)\s*(\d+)", System.Text.RegularExpressions.RegexOptions.IgnoreCase) is { Success: true } disc)
                         title = $"{RomService.CleanTitle(name)} (Disc {disc.Groups[1].Value})";
-                    ImportLog($"[{name}] Xbox 360 game{(title != null ? $" \"{title}\"" : "")}");
-                    await ImportRomFileAsync(file, "Xbox 360", name, overrideTitle: title);
+                    string? standard = await Xbox360StandardNameAsync(file, name, title);
+                    ImportLog($"[{name}] Xbox 360 game{(title != null ? $" \"{title}\"" : "")}"
+                              + (standard != null ? $", DAT name \"{standard}\"" : ""));
+                    await ImportRomFileAsync(file, "Xbox 360", name, overrideTitle: standard ?? title);
                     return true;
                 }
             }
@@ -1661,6 +1665,20 @@ namespace Emutastic.Services
             ImportLog($"[{Path.GetFileName(romPath)}] title \"{game.Title}\" -> \"{name}\"");
             game.Title = name;
             _db.UpdateTitle(game.Id, name);
+        }
+
+        /// <summary>
+        /// An Xbox 360 game's standard name from the DATs (Xbox360DatNames, fetched once when missing): a package by
+        /// its key, a disc by its size and a name that agrees, first its own names, then the name of its title ID.
+        /// </summary>
+        private async Task<string?> Xbox360StandardNameAsync(string file, params string?[] knownNames)
+        {
+            await Xbox360DatNames.EnsureDatsAsync();
+            string? standard = await Task.Run(() => Xbox360DatNames.Lookup(file, knownNames));
+            if (standard != null || Path.GetExtension(file).Length == 0) return standard;
+            if (await Task.Run(() => Xbox360Content.TitleId(file)) is not uint titleId) return null;
+            string? titleName = await _artwork.XboxUnityTitleNameAsync(titleId);
+            return titleName == null ? null : await Task.Run(() => Xbox360DatNames.Lookup(file, titleName));
         }
 
         // A name made of a hash: 16 or more hex digits and nothing else (Xbox 360 packages are named so).

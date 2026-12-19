@@ -3350,9 +3350,17 @@ namespace Emutastic.Emulator
             return p.Contains("mame2003_plus");
         }
 
+        /// <summary>Why this console has no save states (its handler says), or null.</summary>
+        public string? NoSaveStatesReason => _handler.NoSaveStatesReason;
+
         /// <summary>Request a named save (any thread). Emu thread picks it up before the next retro_run.</summary>
         public void RequestSaveState(string name)
         {
+            if (NoSaveStatesReason is { } noStates)
+            {
+                ShowDiskMessage(noStates, 5);
+                return;
+            }
             if (IsSaveStateUnreliable())
             {
                 ShowDiskMessage("Save states are disabled for MAME 2003-Plus (unreliable per-game)", 5);
@@ -3376,6 +3384,11 @@ namespace Emutastic.Emulator
             if (RaHardcoreActive)
             {
                 ShowDiskMessage("Save state loading is disabled in hardcore mode", 4);
+                return;
+            }
+            if (NoSaveStatesReason is { } noStates)
+            {
+                ShowDiskMessage(noStates, 5);
                 return;
             }
             if (IsSaveStateUnreliable())

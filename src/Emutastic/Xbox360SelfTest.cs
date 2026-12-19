@@ -116,8 +116,14 @@ namespace Emutastic
 
                 ProfileNameChecks();
                 XeniaImportChecks(dir);
+                DatNameChecks();
 
                 Check("the console has a core", CoreManager_HasXbox360());
+                Check("Xbox 360: save states are off, with the reason shown",
+                    Services.ConsoleHandlers.ConsoleHandlerFactory.Create("Xbox 360").NoSaveStatesReason is { Length: > 0 });
+                Check("other consoles keep their save states",
+                    new[] { "Xbox", "SNES", "PS1", "GameCube", "Genesis" }.All(c =>
+                        Services.ConsoleHandlers.ConsoleHandlerFactory.Create(c).NoSaveStatesReason == null));
                 Check("refresh scans files with no extension", RomService.GetExtensionsForConsole("Xbox 360").Contains(""));
             }
             finally
@@ -126,7 +132,9 @@ namespace Emutastic
             }
 
             int ix = Array.IndexOf(args, "--import-xenia");
+            int dn = Array.IndexOf(args, "--dat-names");
             if (ix >= 0 && ix + 2 < args.Length) ImportXenia(args[ix + 1], args[ix + 2]);
+            else if (dn >= 0 && dn + 1 < args.Length) DatNames(args[dn + 1]);
             else if (args.Length > 0 && Directory.Exists(args[0])) ImportFolder(args[0], args);
 
             Console.WriteLine($"=== {(_fail == 0 ? "PASS" : "FAIL")}: {_pass} passed, {_fail} failed ===");
@@ -218,6 +226,56 @@ namespace Emutastic
             Check("import: a second look finds nothing to copy", !Xbox360XeniaImport.Survey(src, dst, null).HasWork);
             Check("import: sizes read as people say them", Xbox360XeniaImport.Size(4_724_464_025) == "4.4 GB"
                 && Xbox360XeniaImport.Size(151_552) == "148 KB" && Xbox360XeniaImport.Size(223) == "223 bytes");
+        }
+
+        // The comparison key: tags, punctuation, "The" and Roman numerals set aside; different games stay different.
+        private static void DatNameChecks()
+        {
+            string K(string n) => Xbox360DatNames.Key(n);
+            Check("DAT key: tags and punctuation", K("Project Sylpheed - Arc of Deception (USA, Europe) (En,Ja)") == K("Project Sylpheed: Arc of Deception"));
+            Check("DAT key: Roman numerals", K("Fable II (USA)") == K("Fable 2.iso"));
+            Check("DAT key: \"The\" at either end", K("Darkness, The (USA)") == K("The Darkness"));
+            Check("DAT key: & is and", K("Banjo & Kazooie") == K("Banjo and Kazooie"));
+            Check("DAT key: different games differ", K("Gears of War 2 (USA)") != K("Gears of War (USA)")
+                && K("Fable II") != K("Fable III"));
+        }
+
+        // `--selftest-xbox360 --dat-names FOLDER`: every game in FOLDER (read only) with the name the import gives it
+        // from the DATs, how it was matched, and the time taken (no file is hashed).
+        private static void DatNames(string folder)
+        {
+            App.Configuration = new Emutastic.Configuration.JsonConfigurationService();
+            System.Threading.Tasks.Task.Run(() => App.Configuration.LoadAsync()).GetAwaiter().GetResult();
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            Xbox360DatNames.EnsureDatsAsync().GetAwaiter().GetResult();
+            Console.WriteLine($"DATs ready in {watch.Elapsed.TotalSeconds:0.0} s: {File.Exists(Xbox360DatNames.DiscDatPath)} discs, {File.Exists(Xbox360DatNames.PackageDatPath)} packages");
+            var art = new ArtworkService();
+            int games = 0, named = 0;
+            watch.Restart();
+            foreach (string file in Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal))
+            {
+                string ext = Path.GetExtension(file);
+                string? header = null;
+                bool game;
+                if (ext.Length == 0) { var p = Xbox360Content.ReadPackage(file); game = p is { IsGame: true }; header = p?.Name; }
+                else if (ext.Equals(".iso", StringComparison.OrdinalIgnoreCase)) game = Xbox360Content.IsGame(file, out header);
+                else continue;
+                if (!game) continue;
+                games++;
+                string how = "key";
+                string? name = Xbox360DatNames.Lookup(file, Path.GetFileName(file), header);
+                if (name == null && ext.Length > 0 && Xbox360Content.TitleId(file) is uint id
+                    && art.XboxUnityTitleNameAsync(id).GetAwaiter().GetResult() is { } unity)
+                {
+                    name = Xbox360DatNames.Lookup(file, unity);
+                    how = $"title-ID name \"{unity}\"";
+                }
+                else if (ext.Length > 0) how = "file name";
+                if (name != null) named++;
+                string shown = ext.Length == 0 ? $"{Path.GetFileName(Path.GetDirectoryName(Path.GetDirectoryName(file)))}/…/{header}" : Path.GetFileName(file);
+                Console.WriteLine($"  {(name != null ? "named " : "NONE  ")} {shown,-70} -> {name ?? "-"}{(name != null ? $"  ({how})" : "")}");
+            }
+            Console.WriteLine($"{named} of {games} games named from the DATs in {watch.Elapsed.TotalSeconds:0.0} s");
         }
 
         // Progress<T> posts to a captured context; the self-test has none, so reports are taken as they come.

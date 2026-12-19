@@ -71,6 +71,9 @@ namespace Emutastic.Services
             foreach (string datPath in files)
             {
                 string fileBase = Path.GetFileNameWithoutExtension(datPath);
+                // The Xbox 360's DATs name games by size and package key (Xbox360DatNames); no whole-file hashing.
+                if (fileBase.Equals(Xbox360DatNames.DiscDatTag, StringComparison.OrdinalIgnoreCase)
+                    || fileBase.Equals(Xbox360DatNames.PackageDatTag, StringComparison.OrdinalIgnoreCase)) continue;
                 string console = fileBase;
                 // NGPC games use the same core and sidebar entry as NGP
                 if (console.Equals("NGPC", StringComparison.OrdinalIgnoreCase))
