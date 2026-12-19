@@ -43,10 +43,11 @@ namespace Emutastic.Services.ConsoleHandlers
             Trace.WriteLine($"[Xbox 360] profile name \"{name}\": {(set(name) ? "set" : "refused by the core")}");
         }
 
-        // Read when the next game starts: the emulator's render targets are made at that scale.
+        // Read when the game starts: Xenia builds its render targets, texture cache and shaders for one scale and
+        // cannot change it while a game runs, so the label says a restart applies it (as the PS2's does).
         public override List<(string key, string label)> GetVisualOptions() => new()
         {
-            ("xenia_resolution_scale", "Internal Resolution"),
+            ("xenia_resolution_scale", "Internal Resolution ⚠ restart"),
         };
     }
 }
