@@ -924,6 +924,7 @@ namespace Emutastic.Services
             if (IsC64HardDrive(console, segs)) return true;
             if (BiosFileNames.Contains(segs[^1])) return true;
             if (IsTriforceScratch(segs)) return true;
+            if (console == "Xbox 360") return !IsXbox360Save(segs);
             bool underTitle = false;
             for (int i = 0; i < segs.Length; i++)
             {
@@ -938,6 +939,23 @@ namespace Emutastic.Services
                     && segs[i - 1].Equals("nand", StringComparison.OrdinalIgnoreCase)) return true;
             }
             return false;
+        }
+
+        // The Xbox 360 core's storage (<saves>/Xbox 360/xbox360) holds, beside its caches and log, a content folder:
+        // content/<xuid>/<title id>/<content type>/..., with a Headers/<content type>/ copy of each item's metadata.
+        // Only game saves (00000001) and profiles (00010000, under the dashboard's FFFE07D1) are saves; installed
+        // add-ons (00000002), title updates (000B0000), Arcade games (000D0000) and everything shared by all profiles
+        // (XUID 0000000000000000) are game content, gigabytes of it, and stay on this PC.
+        private static bool IsXbox360Save(string[] segs)
+        {
+            if (segs.Length < 6 || !segs[0].Equals("xbox360", StringComparison.OrdinalIgnoreCase)
+                || !segs[1].Equals("content", StringComparison.OrdinalIgnoreCase)
+                || segs[2] == "0000000000000000") return false;
+            // A file: xbox360/content/<xuid>/<title>/<type>/<file...>, or .../<title>/Headers/<type>/<file>.
+            bool header = segs[4].Equals("Headers", StringComparison.OrdinalIgnoreCase);
+            if (header && segs.Length < 7) return false;
+            string type = header ? segs[5] : segs[4];
+            return type == "00000001" || type == "00010000";
         }
 
         // Dolphin's Triforce folder holds the arcade saves (tribackup_* operator settings such as the
@@ -955,6 +973,7 @@ namespace Emutastic.Services
         {
             "GameCube" => new[] { "User/GC", "User/Wii", "User/Triforce" },   // memcards, Wii NAND, Triforce settings + cards
             "3DS"      => new[] { "Azahar/nand", "Azahar/sdmc" }, // 3DS save data
+            "Xbox 360" => new[] { "xbox360/content" },            // profiles + game saves (IsXbox360Save)
             _          => null,
         };
 

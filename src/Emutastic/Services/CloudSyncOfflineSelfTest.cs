@@ -142,8 +142,22 @@ namespace Emutastic.Services
             string localC64Folder = Path.Combine(saves, "C64", "Game Drive", "PROGRAM.PRG");
             string localC64Hd = Path.Combine(saves, "C64", "Game.dhd");
             string localC64Unit = Path.Combine(saves, "C64", "Game.s10");
+            // Xbox 360 (the core's content folder): a game save and a profile (with their Headers) are saves; an
+            // add-on installed for every profile, a title update, an Arcade game, the shader cache and the log are not.
+            const string Xuid = "E0300000A7CE7DF3";
+            string x360 = Path.Combine(saves, "Xbox 360", "xbox360");
+            string local360Save = Path.Combine(x360, "content", Xuid, "535107D4", "00000001", "game01", "savedata");
+            string local360SaveHeader = Path.Combine(x360, "content", Xuid, "535107D4", "Headers", "00000001", "game01.header");
+            string local360Profile = Path.Combine(x360, "content", Xuid, "FFFE07D1", "00010000", Xuid, "Account");
+            string local360Dlc = Path.Combine(x360, "content", "0000000000000000", "58410A23", "00000002", "TABLE01");
+            string local360Update = Path.Combine(x360, "content", "0000000000000000", "58410A23", "000B0000", "TU1");
+            string local360Arcade = Path.Combine(x360, "content", Xuid, "58410A23", "000D0000", "GAME");
+            string local360Shaders = Path.Combine(x360, "cache_host", "shaders", "vulkan", "58410A23.xsh");
+            string local360Log = Path.Combine(x360, "xenia.log");
             foreach (string file in new[] { localPs1Bios, local3dsSystem, local3dsTicket, local3dsSave, local3dsSettings,
-                                            localC64Disk, localC64Folder, localC64Hd, localC64Unit })
+                                            localC64Disk, localC64Folder, localC64Hd, localC64Unit,
+                                            local360Save, local360SaveHeader, local360Profile, local360Dlc, local360Update,
+                                            local360Arcade, local360Shaders, local360Log })
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(file)!);
                 File.WriteAllBytes(file, RandomNumberGenerator.GetBytes(3000));
@@ -162,8 +176,8 @@ namespace Emutastic.Services
             var result = await first;
 
             Check(fake.RepoCreated && fake.RejectedBeforeCreate == 0, "this PC's repository was created before anything was uploaded");
-            Check(result == new GitHubSyncService.SyncResult(8, 2, 0),
-                  $"8 up (seven saves and the library), 2 down, 0 errors — got {result.Uploaded} up, {result.Downloaded} down, {result.Errors} errors");
+            Check(result == new GitHubSyncService.SyncResult(11, 2, 0),
+                  $"11 up (ten saves and the library), 2 down, 0 errors — got {result.Uploaded} up, {result.Downloaded} down, {result.Errors} errors");
             Check(fake.Has("BatterySaves/PSP/PSP/SAVEDATA/ULUS00003/LOCAL.BIN"), "this PC's save was uploaded");
             Check(!fake.PutPaths.Any(p => p.Contains("/TEXTURES/")), "no texture pack was uploaded");
             Check(fake.Has("BatterySaves/GameCube/User/GC/USA/Card A/01-TEST-save.gci"), "a GameCube memory card was uploaded");
@@ -176,8 +190,16 @@ namespace Emutastic.Services
             Check(fake.Has($"BatterySaves/3DS/Azahar/sdmc/Nintendo 3DS/{Id}/{Id}/title/00040000/00012300/data/00000001/main")
                   && fake.Has($"BatterySaves/3DS/Azahar/nand/data/{Id}/sysdata/00010017/00000000/config"),
                   "a 3DS game save and the 3DS system settings were uploaded");
-            Check(!fake.PutPaths.Any(p => p.Contains("/content/") || p.Contains("/nand/dbs/")), "no 3DS system archive or ticket was uploaded");
+            Check(!fake.PutPaths.Any(p => p.Contains("/3DS/") && (p.Contains("/content/") || p.Contains("/nand/dbs/"))),
+                  "no 3DS system archive or ticket was uploaded");
             Check(fake.Has("BatterySaves/C64/Game.d64"), "a written C64 disk copy was uploaded");
+            Check(fake.Has($"BatterySaves/Xbox 360/xbox360/content/{Xuid}/535107D4/00000001/game01/savedata")
+                  && fake.Has($"BatterySaves/Xbox 360/xbox360/content/{Xuid}/535107D4/Headers/00000001/game01.header")
+                  && fake.Has($"BatterySaves/Xbox 360/xbox360/content/{Xuid}/FFFE07D1/00010000/{Xuid}/Account"),
+                  "an Xbox 360 game save, its header and the profile were uploaded");
+            Check(!fake.PutPaths.Any(p => p.Contains("/Xbox 360/") && (p.Contains("/0000000000000000/") || p.Contains("/000D0000/")
+                      || p.Contains("/cache_host/") || p.EndsWith("/xenia.log"))),
+                  "no Xbox 360 add-on, title update, Arcade game, shader cache or log was uploaded");
             Check(!fake.PutPaths.Any(p => p.Contains("/C64/Game Drive/") || p.Contains(".dhd") || p.Contains(".s10")),
                   "no C64 hard drive (folder drive, CMD HD image or extra unit) was uploaded");
             Check(!File.Exists(Path.Combine(saves, "C64", "Basic.dhd")), "the cloud C64 hard drive image was not downloaded");
@@ -197,8 +219,8 @@ namespace Emutastic.Services
             var up = list.Where(p => p.Phase == GitHubSyncService.SyncPhase.Uploading).ToList();
             var down = list.Where(p => p.Phase == GitHubSyncService.SyncPhase.Downloading).ToList();
             Check(list.Count > 0 && list[0].Phase == GitHubSyncService.SyncPhase.Checking, "progress starts in the checking phase");
-            Check(up.Count > 0 && up.All(p => p.Total == 7) && up[0].Done == 0 && up[^1].Done == 7,
-                  $"upload progress runs 0 → 7 of 7 ({up.Count} report(s))");
+            Check(up.Count > 0 && up.All(p => p.Total == 10) && up[0].Done == 0 && up[^1].Done == 10,
+                  $"upload progress runs 0 → 10 of 10 ({up.Count} report(s))");
             Check(down.Count > 0 && down.All(p => p.Total == 2) && down[0].Done == 0 && down[^1].Done == 2,
                   $"download progress runs 0 → 2 of 2 ({down.Count} report(s))");
             Check(down.Zip(down.Skip(1)).All(z => z.Second.Done >= z.First.Done), "download progress never goes backwards");
@@ -210,10 +232,10 @@ namespace Emutastic.Services
             string logPath = Path.Combine(AppPaths.GetFolder("Logs"), "cloudsync.log");
             string log = File.Exists(logPath) ? File.ReadAllText(logPath) : "";
             Check(log.Contains($"Full sync started: tester/{RepoName}"), "the log records the start and the repository");
-            Check(log.Contains("Upload: 7 of 7 local save file(s)"), "the log records the upload plan");
+            Check(log.Contains("Upload: 10 of 10 local save file(s)"), "the log records the upload plan");
             Check(log.Contains("Download: 2 cloud file(s)") && log.Contains("4 skipped as non-save data"),
                   "the log records the download plan and the skipped texture pack, BIOS copy, 3DS system archive and C64 hard drive");
-            Check(log.Contains("Full sync: 8 up, 2 down, 0 errors"), "the log records the result");
+            Check(log.Contains("Full sync: 11 up, 2 down, 0 errors"), "the log records the result");
 
             Console.WriteLine("--- repeat sync");
             int putsBefore = fake.PutPaths.Count(p => p.StartsWith("BatterySaves/", StringComparison.Ordinal));
