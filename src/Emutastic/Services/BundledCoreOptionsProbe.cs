@@ -9,8 +9,8 @@ using Emutastic.Models;
 namespace Emutastic.Services
 {
     /// <summary>
-    /// The option lists of the cores that ship with the app (BundledCores: Midway Verdant), known before any game has
-    /// run: the core is loaded on its own for a moment and handed an environment callback, and the options it announces
+    /// The option lists of the cores that ship with the app (BundledCores: Midway Verdant) and of downloaded cores the
+    /// catalog marks ReadOptionsEarly (Xenia for Emutastic), known before any game has run: the core is loaded on its own for a moment and handed an environment callback, and the options it announces
     /// there (SET_VARIABLES, from retro_set_environment, before retro_init) are saved as the schema a game launch would
     /// save. Re-read when the core file is newer than the saved schema, so a new core's options appear at once. Off the
     /// UI thread; nothing is initialised or run in the core.
@@ -36,30 +36,43 @@ namespace Emutastic.Services
 
         internal static void ProbeAll()
         {
+            var cores = new List<string>();
             string dir = CoreManager.BundledCoresFolder;
-            if (!Directory.Exists(dir)) return;
-            var store = new CoreOptionsService();
-            foreach (string path in Directory.EnumerateFiles(dir, "*_libretro.so"))
+            if (Directory.Exists(dir)) cores.AddRange(Directory.EnumerateFiles(dir, "*_libretro.so"));
+            // Downloaded cores the catalog marks as safe to read before a game has run (CoreEntry.ReadOptionsEarly):
+            // their options show in Preferences right after the download, as a bundled core's do.
+            foreach (var entry in CoreDownloadService.Catalog)
             {
-                string coreName = Path.GetFileNameWithoutExtension(path);
-                try
+                if (!entry.ReadOptionsEarly) continue;
+                string path = Path.Combine(AppPaths.GetCoresFolder(), entry.FileName);
+                if (File.Exists(path)) cores.Add(path);
+            }
+            foreach (string path in cores) ProbeCore(path);
+        }
+
+        /// <summary>Reads one core's options into its saved schema unless the schema is already newer than the core
+        /// file. Also called right after a core marked ReadOptionsEarly is downloaded.</summary>
+        internal static void ProbeCore(string path)
+        {
+            var store = new CoreOptionsService();
+            string coreName = Path.GetFileNameWithoutExtension(path);
+            try
+            {
+                string schemaPath = store.SchemaPath(coreName);
+                if (File.Exists(schemaPath) && File.GetLastWriteTimeUtc(schemaPath) >= File.GetLastWriteTimeUtc(path)) return;
+                var options = ReadOptions(path);
+                if (options.Count == 0) return;
+                store.SaveSchema(coreName, new CoreOptionsSchema
                 {
-                    string schemaPath = store.SchemaPath(coreName);
-                    if (File.Exists(schemaPath) && File.GetLastWriteTimeUtc(schemaPath) >= File.GetLastWriteTimeUtc(path)) continue;
-                    var options = ReadOptions(path);
-                    if (options.Count == 0) continue;
-                    store.SaveSchema(coreName, new CoreOptionsSchema
-                    {
-                        DisplayName = CoreOptionsService.DisplayNameFor(coreName),
-                        ConsoleName = CoreOptionsService.ConsoleFor(coreName),
-                        Options = options,
-                    });
-                    Trace.WriteLine($"[CoreOptions] {coreName}: {options.Count} options read from the bundled core");
-                }
-                catch (Exception ex)
-                {
-                    Trace.WriteLine($"[CoreOptions] {coreName}: the bundled core's options could not be read: {ex.Message}");
-                }
+                    DisplayName = CoreOptionsService.DisplayNameFor(coreName),
+                    ConsoleName = CoreOptionsService.ConsoleFor(coreName),
+                    Options = options,
+                });
+                Trace.WriteLine($"[CoreOptions] {coreName}: {options.Count} options read from the core before a game has run");
+            }
+            catch (Exception ex)
+            {
+                Trace.WriteLine($"[CoreOptions] {coreName}: the core's options could not be read: {ex.Message}");
             }
         }
 

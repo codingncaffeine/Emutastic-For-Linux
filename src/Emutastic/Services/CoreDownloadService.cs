@@ -23,6 +23,9 @@ namespace Emutastic.Services
         // whose presence shows the data is installed.
         public string? SystemDataRoot   { get; init; }
         public string? SystemDataMarker { get; init; }
+        // The core announces its options in retro_set_environment and does nothing else there, so Emutastic may load
+        // it for a moment to read them (BundledCoreOptionsProbe): Core Options then lists them before a game has run.
+        public bool ReadOptionsEarly { get; init; }
     }
 
     public enum CoreStatus { NotInstalled, Installed, UpdateAvailable }
@@ -95,7 +98,8 @@ namespace Emutastic.Services
             // Xbox 360: Xenia for Emutastic, our core built on Xenia Canary (the codingncaffeine/xenia fork, branch
             // emutastic). Not on the buildbot: the fork's newest published release.
             new() { FileName = "xenia_emutastic_libretro.so",  DisplayName = "Xenia for Emutastic",   Systems = ["Xbox 360"],                          Recommended = true,
-                    ZipUrl = "https://github.com/codingncaffeine/xenia/releases/latest/download/xenia_emutastic_libretro_linux.zip" },
+                    ZipUrl = "https://github.com/codingncaffeine/xenia/releases/latest/download/xenia_emutastic_libretro_linux.zip",
+                    ReadOptionsEarly = true },
 
             // Commodore 64: Kernal64, our own C64 core. Not on the buildbot: its releases on GitHub (the newest published one).
             new() { FileName = "kernal64_libretro.so",         DisplayName = "Kernal64",              Systems = ["C64"],                               Recommended = true,
@@ -442,6 +446,14 @@ namespace Emutastic.Services
                 {
                     phase = "system-data";
                     await InstallSystemDataAsync(entry, coresFolder, Trace, ct);
+                }
+
+                // Its options, for Core Options before a game has run. Loading the core takes a moment: off the UI
+                // thread, which this method resumes on when Preferences started it.
+                if (entry.ReadOptionsEarly)
+                {
+                    phase = "options";
+                    await Task.Run(() => BundledCoreOptionsProbe.ProbeCore(localPath), ct);
                 }
 
                 phase = "cleanup";

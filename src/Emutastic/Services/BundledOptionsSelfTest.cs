@@ -48,6 +48,25 @@ namespace Emutastic.Services
             BundledCoreOptionsProbe.ProbeAll();
             Check(File.GetLastWriteTimeUtc(schemaPath) > File.GetLastWriteTimeUtc(core).AddHours(-1), "a list older than the core is read again");
 
+            // A downloaded core the catalog marks ReadOptionsEarly (Xenia for Emutastic, placed in the copy's Cores
+            // folder as a download puts it): its list is saved with no game run too.
+            string xenia = Path.Combine(AppPaths.GetCoresFolder(), "xenia_emutastic_libretro.so");
+            if (!File.Exists(xenia)) { Console.WriteLine($"INCOMPLETE: no downloaded core at {xenia}"); return 2; }
+            File.Delete(store.SchemaPath("xenia_emutastic_libretro"));
+            BundledCoreOptionsProbe.ProbeAll();
+            var xs = store.LoadSchema("xenia_emutastic_libretro");
+            Check(xs != null, "a downloaded core's option list is saved with no game run");
+            if (xs != null)
+            {
+                Check(xs.ConsoleName == "Xbox 360", $"under the console \"{xs.ConsoleName}\"");
+                var scale = xs.Options.FirstOrDefault(o => o.Key == "xenia_resolution_scale");
+                Check(scale != null && scale.ValidValues.SequenceEqual(new[] { "1x", "2x", "3x" }), "it has the internal resolution, 1x to 3x");
+                Console.WriteLine($"      {xs.Options.Count} options");
+            }
+            // The catalog's other downloaded cores are not loaded for it.
+            Check(!File.Exists(store.SchemaPath("snes9x_libretro")) || File.Exists(Path.Combine(AppPaths.GetCoresFolder(), "snes9x_libretro.so")),
+                "cores not marked are not read early");
+
             Console.WriteLine(failed == 0 ? "ALL PASS" : $"{failed} FAILED");
             return failed == 0 ? 0 : 1;
         }
