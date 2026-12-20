@@ -63,6 +63,13 @@
   </supports>
 
   <releases>
+    <release version="1.9.8" date="2026-12-19">
+      <description>
+        <p>The Xbox 360: games run on Xenia for Emutastic, with DLC and title updates, Xenia's game patches and
+           compatibility list, achievement notices and four controllers. Recordings at high resolutions encode while
+           you play and keep real speed.</p>
+      </description>
+    </release>
     <release version="1.9.7" date="2026-12-12">
       <description>
         <p>Arcade games take a coin again: in 1.9.6 the Coin button did nothing with saved controller buttons for
