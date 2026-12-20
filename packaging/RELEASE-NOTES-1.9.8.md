@@ -22,6 +22,7 @@ The Xbox 360 arrives in Emutastic, run by Xenia for Emutastic: our core built on
 
 ## Known Issues
 
+- As with other downloaded cores, the Xbox 360 core's options appear in *Preferences → Core Options* after you run an Xbox 360 game for the first time. The fix is already committed and comes in the next release.
 - A few demanding Xbox 360 games can make the graphics driver stop responding on some GPUs; the game then stops and says so. Some games show a long blank screen on their first start.
 
 ## Requirements for the Xbox 360
