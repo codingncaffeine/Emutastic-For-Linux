@@ -6,10 +6,15 @@
 
 A native **Linux** port of [Emutastic](https://github.com/codingncaffeine/Emutastic) — a multi-system
 emulator frontend built on **.NET 10 + Avalonia** (the original is Windows/WPF/.NET 8). Games are organized by console in a clean library interface. Emulation
-is handled by [libretro](https://www.libretro.com/) cores loaded at runtime — no cores are bundled.
+is handled by [libretro](https://www.libretro.com/) cores loaded at runtime, downloaded in-app. Most come from
+libretro's build servers; three are our own projects: [Midway Verdant](https://github.com/codingncaffeine/Midway-Verdant)
+(the original Xbox, also shipped inside the app), [Xenia for Emutastic](https://github.com/codingncaffeine/xenia)
+(the Xbox 360) and [Kernal64](https://github.com/codingncaffeine/Kernal64) (the Commodore 64).
 
 The goal is a **1:1 clone**: aesthetically and functionally identical to the Windows app, with only the
 platform plumbing swapped underneath (WPF → Avalonia, Direct3D/Vulkan → OpenGL/Vulkan, WASAPI → SDL3,
+and so on). The system lineups differ where a system was built and tested on one platform: Linux has the
+original Xbox and the Xbox 360, Windows has the PlayStation 3.
 
 For current status and per-release changes, see the
 [releases page](https://github.com/codingncaffeine/Emutastic-For-Linux/releases).
@@ -26,8 +31,10 @@ For current status and per-release changes, see the
 - Runtime libraries (most desktops already have these; the `.deb` declares them):
   `libsdl3-0` (audio + controllers), `libegl1`/`libgl1` + Mesa drivers (game rendering),
   `ffmpeg` (recording encodes), `libx11-6` + `libfontconfig1` (UI), ICU (`libicu7x`).
-  Recommended: `libvlc5` + `vlc-plugin-base` (video snap previews). Optional: `libvulkan1`
-  (only the legacy in-process presenter uses it; the default OpenGL path doesn't)
+  Recommended: `libvlc5` + `vlc-plugin-base` (video snap previews). For the original Xbox and the
+  Xbox 360: `libvulkan1` and a GPU with a Vulkan driver (both cores draw with Vulkan)
+- Original Xbox: an x86-64 CPU with hardware virtualization (Intel VT-x or AMD-V) switched on
+- Xbox 360: an x86-64 CPU with AVX, and GTK 3 (`libgtk-3-0`; most desktops already have it)
 - libretro core `.so` files (downloadable in-app — Preferences → Cores)
 - Optional: DAT files for ROM identification (Preferences → Cores / Extras)
 
@@ -38,7 +45,7 @@ The published `.deb` bundles the .NET 10 runtime (self-contained), so no separat
 ## Supported Systems
 
 <details>
-<summary><strong>36 systems across 11 manufacturers</strong> (click to expand)</summary>
+<summary><strong>39 systems across 13 manufacturers</strong> (click to expand)</summary>
 
 | System | Tag | Core (priority order) | BIOS |
 |---|---|---|---|
@@ -64,6 +71,8 @@ The published `.deb` bundles the .NET 10 runtime (self-contained), so no separat
 | PlayStation | PS1 | mednafen_psx_hw → mednafen_psx | Region BIOS |
 | PlayStation 2 | PS2 | pcsx2 | Required |
 | PSP | PSP | ppsspp | No |
+| Xbox | Xbox | midway_verdant | MCPX boot ROM + flash BIOS |
+| Xbox 360 | Xbox 360 | xenia_emutastic | No |
 | TurboGrafx-16 | TG16 | mednafen_pce → mednafen_pce_fast | No |
 | TurboGrafx-CD | TGCD | mednafen_pce → mednafen_pce_fast | `syscard3.pce` |
 | Neo Geo Pocket | NGP | mednafen_ngp | No |
@@ -78,11 +87,13 @@ The published `.deb` bundles the .NET 10 runtime (self-contained), so no separat
 | Vectrex | Vectrex | vecx | No |
 | 3DO | 3DO | opera | `panafz10.bin` |
 | Philips CD-i | CDi | same_cdi | No |
+| Commodore 64 | C64 | kernal64 | BASIC, KERNAL + character ROMs |
 
 </details>
 
 Cores are downloaded from the **Linux** libretro build servers (`buildbot.libretro.com/nightly/linux/x86_64`)
-on demand — same core lineup as upstream, as `.so` instead of `.dll`.
+on demand — same core lineup as upstream, as `.so` instead of `.dll`. Midway Verdant, Xenia for Emutastic and
+Kernal64 come from their own GitHub releases, and update from **Preferences → Cores** the same way.
 
 ---
 
@@ -109,6 +120,16 @@ in portable mode). The app also checks each system's ROM folder.
 
 **Famicom Disk System** — `disksys.rom`
 
+**Xbox** — in the `midway-verdant/` subfolder: the MCPX boot ROM (`mcpx_1.0.bin` or `mcpx_1.1.bin`) and a flash
+BIOS image, both from your own console. The EEPROM and the hard-disk image are created on the first start.
+**Preferences → System Files** lists the accepted files.
+
+**Xbox 360** — none: the core runs games without the console's system software.
+
+**Commodore 64** — in the `kernal64/` subfolder: `basic.901226-01.bin`, `kernal.901227-03.bin` and
+`characters.901225-01.bin` (or the C64C's combined `64c.251913-01.bin` in place of the first two); the 1541
+drive ROM for disks. **Preferences → System Files** lists them all.
+
 </details>
 
 ---
@@ -121,6 +142,12 @@ a SHA1 lookup against DAT files is attempted first — if no match, a console pi
 handled by the .NET BCL; `.7z`/`.rar`/`.tar`/`.gz` via SharpCompress (no native dependency).
 
 **Multi-disc games** are auto-bundled into a single library entry via an `.m3u` playlist.
+
+**Xbox 360** games import as disc images (`.iso`) or as the console's download packages (the files with no
+extension, such as Arcade games), named from the DATs, with covers matched by title ID. DLC and title updates
+are not games: right-click a game and choose **Add-ons** to install them from files, folders or zips, or drop
+them onto the game (they reach a running game at once). An existing Xenia install's profiles, saves and
+add-ons can be copied over.
 
 ---
 
@@ -136,7 +163,9 @@ core options · save states with screenshots · play-time tracking · **ROM hack
 (IPS/BPS/UPS soft-patching — original ROM untouched) · **video shaders** (7 built-ins + the
 downloadable libretro GLSL pack) · **bezels & Vectrex overlays** · **turbo buttons** ·
 **📺 EmuTV living-room mode** (a controller-only, couch-friendly console interface for the TV that
-renders ES-DE themes — [details below](#emutv--living-room-mode)) · **in-app updates**.
+renders ES-DE themes — [details below](#emutv--living-room-mode)) · **in-app updates** · **Xbox 360 game
+data** (Xenia's compatibility list, game patches such as frame rate unlocks turned on per game under
+right-click → **Patches**, and per-game settings; downloaded and updated in **Preferences → Cores / Extras**).
 
 (Shader note: the Windows app runs the libretro *slang* pack through librashader; librashader
 ships no Linux binaries, so this port runs the libretro *GLSL* pack — the same shader library —
@@ -229,8 +258,8 @@ Follows the XDG Base Directory spec:
     library.db
     DATs/                        (No-Intro / Redump DATs — downloadable in-app)
     Cores/                       (libretro core .so files — downloadable in-app)
-    System/                      (BIOS files)
-    Saves/ (SRAM) / Save States/ / Screenshots/ / Recordings/ / Artwork/ / Manuals/ / Cheats/ / Themes/ / Logs/ / ...
+    System/                      (BIOS files; xenia-data/ = the Xbox 360 game data)
+    Saves/ (SRAM; Saves/Xbox 360/xbox360/ = the Xbox 360's storage: profiles, saves, add-ons) / Save States/ / Screenshots/ / Recordings/ / Artwork/ / Manuals/ / Cheats/ / Themes/ / Logs/ / ...
 ```
 
 ### Installing & updating
@@ -293,6 +322,13 @@ unchanged from upstream (Nestopia, snes9x, mGBA, Genesis Plus GX, Mednafen/Beetl
 PCSX2 (LRPS2), Flycast, FBNeo, MAME 2003-Plus, and more) — see the upstream
 [Emutastic credits](https://github.com/codingncaffeine/Emutastic#credits) for the full per-core author
 list. Please support those projects directly.
+
+Three cores are our own projects: [Midway Verdant](https://github.com/codingncaffeine/Midway-Verdant) (original
+Xbox, a clean-room low-level emulator), [Xenia for Emutastic](https://github.com/codingncaffeine/xenia) (Xbox 360,
+built on [Xenia Canary](https://github.com/xenia-canary/xenia-canary), BSD 3-Clause, and kept in step with it)
+and [Kernal64](https://github.com/codingncaffeine/Kernal64) (Commodore 64). The Xbox 360 game data downloads
+Xenia Canary's [compatibility list](https://github.com/xenia-canary/game-compatibility) and
+[game patches](https://github.com/xenia-canary/game-patches) from their repositories.
 
 **Frameworks & libraries** (the Linux port swaps several of the Windows ones):
 
