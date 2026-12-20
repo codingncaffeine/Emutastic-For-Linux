@@ -45,7 +45,7 @@ The published `.deb` bundles the .NET 10 runtime (self-contained), so no separat
 ## Supported Systems
 
 <details>
-<summary><strong>39 systems across 13 manufacturers</strong> (click to expand)</summary>
+<summary><strong>Over 30 systems</strong> (click to expand)</summary>
 
 | System | Tag | Core (priority order) | BIOS |
 |---|---|---|---|
@@ -53,7 +53,7 @@ The published `.deb` bundles the .NET 10 runtime (self-contained), so no separat
 | Famicom Disk System | FDS | nestopia | `disksys.rom` |
 | SNES | SNES | snes9x → bsnes | No |
 | Nintendo 64 | N64 | mupen64plus_next → parallel_n64 | No |
-| GameCube | GameCube | dolphin | No |
+| GameCube (+ Triforce arcade discs) | GameCube | dolphin | No (Triforce: `segaboot.gcm`) |
 | Game Boy | GB | mgba → gambatte → sameboy | No |
 | Game Boy Color | GBC | mgba → gambatte → sameboy | No |
 | Game Boy Advance | GBA | mgba | Optional |
@@ -119,6 +119,9 @@ in portable mode). The app also checks each system's ROM folder.
 **3DO** — Any of: `panafz10.bin`, `panafz1j.bin`, `goldstar.bin`
 
 **Famicom Disk System** — `disksys.rom`
+
+**Triforce** (arcade discs, under GameCube) — the board's boot firmware `segaboot.gcm`; drop it on
+**Preferences → System Files**, where it appears under Triforce whatever the file is called.
 
 **Xbox** — in the `midway-verdant/` subfolder: the MCPX boot ROM (`mcpx_1.0.bin` or `mcpx_1.1.bin`) and a flash
 BIOS image, both from your own console. The EEPROM and the hard-disk image are created on the first start.
