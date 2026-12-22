@@ -22,6 +22,7 @@ namespace Emutastic.Services.ConsoleHandlers
             "Xbox"           => new XboxHandler(),
             "Xbox 360"       => new Xbox360Handler(),
             "C64"            => new C64Handler(),
+            "GameCom"        => new GameComHandler(),
             "TG16" or "TGCD" => new Tg16Handler(console),
             "Dreamcast"      => new DreamcastHandler(),
             "Vectrex"        => new VectrexHandler(),

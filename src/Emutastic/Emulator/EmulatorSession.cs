@@ -316,6 +316,32 @@ namespace Emutastic.Emulator
         // routes the decoupled present thread through WlToplevelPresenter; SDL stays for gamepad + audio.
         private readonly bool _toplevelMode = Environment.GetEnvironmentVariable("EMUTASTIC_GL_TOPLEVEL") == "1";
         private IGamePresenter? _wlTop;   // Wayland shim OR the X11/SDL fallback — same OSD loop
+
+        // Touch screen (RETRO_DEVICE_POINTER) for consoles whose handler asks for it: the mouse over the
+        // game picture, left button = stylus on the screen. The present thread caches the picture's
+        // rectangle (window coordinates, the mouse's own) each frame; the emu thread reads it.
+        private volatile bool _touchDown;
+        private int _gameRectX, _gameRectY, _gameRectW, _gameRectH;
+
+        // Where the presenters draw the game: aspect-fit in the window minus the chrome insets (the
+        // same arithmetic as GlPresenter.Present and the Wayland shim, without a bezel).
+        private void UpdateGameRect(int winW, int winH, bool fullscreen)
+        {
+            int top = fullscreen ? 0 : (_wlTop != null && _wlTop.HasWindowChrome ? (int)GlOsd.TitleBarHeight : 0);
+            int bottom = fullscreen ? 0 : (int)GlOsd.StatusBarHeight;
+            int contentH = Math.Max(1, winH - top - bottom);
+            double dar = DisplayAspectRatio > 0 ? DisplayAspectRatio
+                       : (_frameW > 0 && _frameH > 0 ? (double)_frameW / _frameH : 4.0 / 3.0);
+            int fw, fh;
+            if ((double)winW / contentH > dar) { fh = contentH; fw = (int)(contentH * dar + 0.5); }
+            else { fw = winW; fh = (int)(winW / dar + 0.5); }
+            _gameRectX = (winW - fw) / 2; _gameRectY = top + (contentH - fh) / 2;
+            _gameRectW = fw; _gameRectH = fh;
+        }
+
+        // One libretro pointer axis: -0x7FFF at the picture's first pixel, +0x7FFF at its last.
+        private static int PointerAxis(int pos, int size)
+            => size > 1 ? (int)((long)pos * 0xFFFE / (size - 1)) - 0x7FFF : 0;
         private bool _glFullscreen;
         private long _glPresents;   // bring-up diagnostic: count of GL presents (heartbeat / first-present log)
         private double _glSwapMsEma; // smoothed vsync-swap block time → no-vsync-fallback gate (hazard #2)
@@ -1493,6 +1519,7 @@ namespace Emutastic.Emulator
                     ShowDiskMessage($"Pause effect: {rotation[idx < 0 ? 0 : (idx + 1) % rotation.Count].DisplayName}", 2);
                     return;
                 }
+                if (button == 0 && !down) _touchDown = false;   // the stylus lifts wherever the button is released
                 if (button != 0 || !down) return;
                 // 0a) Open cog menu: enabled-row clicks act, panel clicks swallow, elsewhere closes
                 //     (upstream collapses OverlayMenu the same way).
@@ -1752,7 +1779,12 @@ namespace Emutastic.Emulator
                         return;
                 }
                 // 5) HUD pill.
-                if (!hudVisible || hover < 0) return;
+                if (!hudVisible || hover < 0)
+                {
+                    // Nothing of ours is under the click: on a touch-screen console it is the stylus.
+                    if (_handler.UsesPointer && !IsPaused && cogMenu == null && statePicker == null) _touchDown = true;
+                    return;
+                }
                 switch (hover)
                 {
                     case GlOsd.BtnPower: RequestQuit(); break;
@@ -1831,6 +1863,7 @@ namespace Emutastic.Emulator
                 bool fsNow = _wlTop.IsFullscreen;
                 if (fsNow != chromeFs) { chromeFs = fsNow; winStyle = fsNow ? "none" : baseStyle; ApplyChromeInsets(fsNow); }
                 hover = (hudVisible && _wlTop.MouseInside) ? GlOsd.HitTest(ww, wh, _wlTop.MouseX, _wlTop.MouseY) : -1;
+                if (_handler.UsesPointer) UpdateGameRect(ww, wh, chromeFs);
                 titleHover = (_wlTop.HasWindowChrome && !chromeFs && _wlTop.MouseInside) ? GlOsd.TitleHitTest(ww, winStyle, _wlTop.MouseX, _wlTop.MouseY) : -1;
                 // Cursor feedback: resize arrows over the edges/corners (but not over the title controls).
                 if (_wlTop.HasWindowChrome && _wlTop.MouseInside)
@@ -2785,6 +2818,18 @@ namespace Emutastic.Emulator
                 bool k = port == 0 && _handler.ReadsKeyboard && id < _retroKeys.Length && _retroKeys[id];
                 if (k && _kbdReadDiag < 20) { _kbdReadDiag++; Trace.WriteLine($"[Keyboard] the core read key {id}: down"); }
                 return k ? 1 : 0;
+            }
+
+            // RETRO_DEVICE_POINTER (6): the touch screen. X (id 0) and Y (id 1) run over the game picture;
+            // pressed (id 2) while the left button is held with the mouse on the picture.
+            if (device == 6)
+            {
+                var top = _wlTop;
+                int rw = _gameRectW, rh = _gameRectH;
+                if (port != 0 || !_handler.UsesPointer || !_touchDown || top == null || rw <= 0 || rh <= 0) return 0;
+                int mx = top.MouseX - _gameRectX, my = top.MouseY - _gameRectY;
+                if (mx < 0 || my < 0 || mx >= rw || my >= rh) return 0;
+                return id switch { 0 => PointerAxis(mx, rw), 1 => PointerAxis(my, rh), 2 => 1, _ => 0 };
             }
 
             if (port == 0 && device == SdlInput.RETRO_DEVICE_JOYPAD

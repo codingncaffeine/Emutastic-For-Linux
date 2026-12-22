@@ -75,6 +75,9 @@ namespace Emutastic.Services
             new("TGCD","TurboGrafx-CD","syscard2.pce","System Card v2.1",131072,null),
             new("TGCD","TurboGrafx-CD","syscard1.pce","System Card v1.0",131072,null),
             // 3DO
+            // Tiger Game.com (Tigerbyte): both system ROM images are required to boot.
+            new("GameCom","Tiger Game.com","internal.bin","Internal system ROM (required)",4096,"f7bcefb6daf923c8e5ea2eb69f619efe"),
+            new("GameCom","Tiger Game.com","external.bin","External system ROM (required)",262144,"813364d4863b1d7b7b8fd6a97a416bcf"),
             new("3DO","3DO","panafz10.bin","Panasonic FZ-10",1048576,"51f2f43ae2f3508a14d9f56597e2d3ce"),
             new("3DO","3DO","panafz1j.bin","Panasonic FZ-1 (Japan)",1048576,null),
             new("3DO","3DO","goldstar.bin","GoldStar",1048576,null),

@@ -89,6 +89,7 @@ namespace Emutastic.Services
             { "Vectrex",      "GCE - Vectrex"                                  },
             { "3DO",          "The 3DO Company - 3DO"                          },
             { "CDi",          "Philips - CD-i"                                 },
+            { "GameCom",      "Tiger - Game.com"                               },
             { "NeoGeo",       "SNK - Neo Geo"                                  },
             { "NeoCD",        "SNK - Neo Geo CD"                               },
             { "Arcade",       "FBNeo - Arcade Games"                           },

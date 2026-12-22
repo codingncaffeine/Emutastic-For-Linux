@@ -22,6 +22,13 @@ namespace Emutastic.Services.ConsoleHandlers
         bool ReadsKeyboard { get; }
 
         /// <summary>
+        /// The console has a touch screen that the core reads as the libretro pointer device
+        /// (RETRO_DEVICE_POINTER). The session answers it from the mouse over the game picture:
+        /// the left button is the stylus touching the screen.
+        /// </summary>
+        bool UsesPointer { get; }
+
+        /// <summary>
         /// When true, OnInputState falls back to the left analog stick when
         /// no digital JOYPAD direction is pressed, mapping stick UP/DOWN/LEFT/
         /// RIGHT to the corresponding JOYPAD_UP/DOWN/LEFT/RIGHT button. Used

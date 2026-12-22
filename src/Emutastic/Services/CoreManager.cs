@@ -84,6 +84,7 @@ namespace Emutastic.Services
             { "Vectrex",     new[] { "vecx_libretro.so"                }},
             { "3DO",         new[] { "opera_libretro.so"               }},
             { "CDi",         new[] { "same_cdi_libretro.so"            }},
+            { "GameCom",     new[] { "tigerbyte_libretro.so"           }},
             { "NeoGeo",      new[] { "geolith_libretro.so"              }},
             { "NeoCD",       new[] { "geolith_libretro.so"              }},
             { "Arcade",      new[] { "fbneo_libretro.so",
@@ -149,6 +150,8 @@ namespace Emutastic.Services
             // BIOS is reused too — Geolith expects neogeo.zip + aes.zip
             // for the AES/MVS layer regardless of mode.
             { "NeoCD",    new[] { "neogeo.zip", "aes.zip", "neocdz.zip" } },
+            // Tiger Game.com (Tigerbyte): the console boots from both of its system ROM images.
+            { "GameCom",  new[] { "internal.bin", "external.bin" } },
         };
 
         // Core-specific BIOS requirements — keyed by substring of the core DLL name.

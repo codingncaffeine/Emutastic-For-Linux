@@ -969,6 +969,27 @@ namespace Emutastic.Services
         private async Task ImportRomFileAsync(string romPath, string console, string fileName,
             string? overrideTitle = null, string? originalSourcePath = null)
         {
+            // ── BIOS auto-install (before any game logic) ──
+            // If this file is actually a known BIOS (matched by content hash), install it
+            // into the System dir instead of importing it as a game. This lets users drop
+            // BIOS files anywhere — e.g. sitting among their games with full No-Intro names —
+            // and have them "just work", and keeps BIOS out of the library entirely (no
+            // bogus game entry, no cover art fetch).
+            var biosMatch = BiosInstaller.TryInstall(romPath);
+            if (biosMatch != null)
+            {
+                ImportLog($"[{fileName}] BIOS auto-installed → System/{biosMatch.Filename} ({biosMatch.ConsoleDisplay})");
+                StatusChanged?.Invoke($"Installed system file: {Path.GetFileName(biosMatch.Filename)} ({biosMatch.ConsoleDisplay})");
+                return;
+            }
+            // Plainly a BIOS by name but not an installable match (e.g. an alternate dump) —
+            // keep it out of the library rather than create a bogus game with cover art.
+            if (BiosInstaller.LooksLikeBiosName(fileName))
+            {
+                ImportLog($"[{fileName}] looks like a BIOS — skipped (not imported as a game)");
+                return;
+            }
+
             if (console is "Arcade" or "NeoGeo" && ArcadeBiosSets.Contains(Path.GetFileNameWithoutExtension(romPath)))
             {
                 ImportLog($"[{fileName}] SKIPPED — arcade BIOS set, not a game");

@@ -60,6 +60,7 @@ namespace Emutastic.Services
                 "mame2003_plus" => "MAME 2003-Plus", "mednafen_psx_hw" => "Mednafen PSX HW (Beetle)",
                 "midway_verdant" => "Midway Verdant",
                 "kernal64" => "Kernal64",
+                "tigerbyte" => "Tigerbyte",
                 "xenia_emutastic" => "Xenia for Emutastic",
                 _ => name.Length == 0 ? name : char.ToUpper(name[0]) + name[1..].Replace("_", " "),
             };
@@ -112,6 +113,7 @@ namespace Emutastic.Services
             ["midway_verdant_libretro"]   = "Xbox",
             ["xenia_emutastic_libretro"]  = "Xbox 360",
             ["kernal64_libretro"]         = "C64",
+            ["tigerbyte_libretro"]        = "GameCom",
             ["picodrive_libretro"]        = "Sega32X",
             ["ppsspp_libretro"]           = "PSP",
             ["prosystem_libretro"]        = "Atari7800",

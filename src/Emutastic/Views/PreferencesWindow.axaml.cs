@@ -1579,7 +1579,7 @@ public partial class PreferencesWindow : Window
         ("Microsoft", new[] { "Xbox" }),
         ("NEC",      new[] { "TurboGrafx-CD" }),
         ("Arcade",   new[] { "Neo Geo" }),   // NeoCD entries exist for launch pre-flight only (upstream hides them here)
-        ("Other",    new[] { "3DO", "Philips CD-i", "Commodore 64" }),
+        ("Other",    new[] { "3DO", "Philips CD-i", "Commodore 64", "Tiger Game.com" }),
     };
 
     private bool _biosDndWired;
@@ -2219,7 +2219,7 @@ public partial class PreferencesWindow : Window
         ("NEC",      new[] { "TG16", "TGCD" }),
         ("Atari",    new[] { "Atari2600", "Atari7800", "Jaguar" }),
         ("Arcade",   new[] { "Arcade", "NeoGeo", "NeoCD" }),
-        ("Other",    new[] { "NGP", "ColecoVision", "Vectrex", "3DO", "CDi", "C64" }),
+        ("Other",    new[] { "NGP", "ColecoVision", "Vectrex", "3DO", "CDi", "C64", "GameCom" }),
     };
 
     private readonly Services.CoreDownloadService _coreDownloader = new();
