@@ -733,7 +733,8 @@ namespace Emutastic.Services
                 && !HasUnambiguousDifferentConsole(romPath, _activeHintedConsole))
             {
                 string resolved = await ResolveImportPathAsync(romPath, _activeHintedConsole);
-                await ImportRomFileAsync(resolved, _activeHintedConsole, Path.GetFileName(resolved));
+                await ImportRomFileAsync(resolved, _activeHintedConsole, Path.GetFileName(resolved),
+                    originalSourcePath: romPath);
                 return;
             }
             // Otherwise (extension unambiguously identifies a console) fall through to normal detection,
@@ -1026,6 +1027,13 @@ namespace Emutastic.Services
                     // would only ever fail to launch (e.g. a PC-based arcade game zipped up).
                     ImportLog($"[{fileName}] SKIPPED — archive holds no GameCube or Triforce disc image");
                     StatusChanged?.Invoke($"Skipped {fileName} — it holds no GameCube or Triforce disc image");
+                    return;
+                }
+                else if (console == "C64")
+                {
+                    // Kernal64 does not open archives.
+                    ImportLog($"[{fileName}] SKIPPED — archive holds no C64 disk image and not exactly one other C64 file");
+                    StatusChanged?.Invoke($"Skipped {fileName} — it holds no Commodore 64 disk, or several programs; extract it first");
                     return;
                 }
                 else
@@ -1816,6 +1824,8 @@ namespace Emutastic.Services
                 // the extracted path was being stored as the game's RomPath, leading to
                 // "ROM file not found" the next time the user launched the game.
                 string outputDir = AppPaths.GetFolder("ExtractedRoms", console);
+                if (console == "C64")
+                    return await Task.Run(() => C64Archive.Extract(archivePath, outputDir));   // several disks are one game
 
                 using var archive = RomArchive.Open(archivePath);
 

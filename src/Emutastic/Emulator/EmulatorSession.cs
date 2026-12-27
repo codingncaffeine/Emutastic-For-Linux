@@ -107,6 +107,7 @@ namespace Emutastic.Emulator
         // In-game cog → "New Blank Floppy Disk / Tape" (C64): the request the emu thread carries out
         // (0 none, 1 floppy, 2 tape); the core is only called from the emu thread.
         private int _newBlankMedia;
+        private int _nextDiskAsked;   // the cog's Next Disk row, for the emu thread
         private SetEjectStateFn? _setEjectState;
         private SetImageIndexFn? _setImageIndex;
         private GetEjectStateFn? _getEjectState;
@@ -1358,6 +1359,8 @@ namespace Emutastic.Emulator
                 if (HandlerConsoleName == "C64")
                 {
                     bool canInsert = _addImageIndex != null && _replaceImageIndex != null;
+                    // A computer's keyboard has no disk-swap key of its own, so the swap is here as well as on the chord.
+                    m.Add(("Next Disk", _diskControlAvailable, null, _diskControlAvailable ? "\x01C64NEXT" : null));
                     m.Add(("New Blank Floppy Disk", canInsert, null, canInsert ? "\x01C64DISK" : null));
                     m.Add(("New Blank Tape", canInsert, null, canInsert ? "\x01C64TAPE" : null));
                 }
@@ -1623,6 +1626,11 @@ namespace Emutastic.Emulator
                             if (CheatGameId >= 0)
                                 Services.BezelService.SetEnabledForGame(CheatGameId, _bezelActive);
                             cogMenu = buildCogMain();   // refresh the On/Off label
+                        }
+                        else if (key == "\x01C64NEXT")
+                        {
+                            Interlocked.Exchange(ref _nextDiskAsked, 1);
+                            cogMenu = null;
                         }
                         else if (key == "\x01C64DISK" || key == "\x01C64TAPE")
                         {
@@ -2863,7 +2871,7 @@ namespace Emutastic.Emulator
         //    disk control interface. Excluded by upstream after testing: TurboGrafx16/PCECD/TG16
         //    (Beetle PCE/PCE Fast lack registration), 3DO (Opera has no disk-control code). ─────
         private static readonly HashSet<string> DiskCapableConsoles =
-            new(StringComparer.OrdinalIgnoreCase) { "FDS", "PS1", "Saturn", "SegaCD", "Amiga" };
+            new(StringComparer.OrdinalIgnoreCase) { "FDS", "PS1", "Saturn", "SegaCD", "Amiga", "C64" };
         public static bool ConsoleSupportsDiskSwap(string console)
             => !string.IsNullOrEmpty(console) && DiskCapableConsoles.Contains(console);
 
@@ -3051,6 +3059,7 @@ namespace Emutastic.Emulator
             // chord (held flags fed by OnGlKey) also triggers. Rising edge so a held chord fires once.
             int blank = Interlocked.Exchange(ref _newBlankMedia, 0);
             if (blank != 0) InsertNewBlankMedia(tape: blank == 2);
+            if (Interlocked.Exchange(ref _nextDiskAsked, 0) != 0) SwapToNextDisk();
 
             bool held = ChordHeld(_diskSwapChord, 7, 6);
             if (held && !_diskSwapChord.PrevHeld) SwapToNextDisk();
@@ -4252,6 +4261,8 @@ namespace Emutastic.Emulator
             /* SdlInput.Poll already called at top of the loop */
             if (_testType != null) TestTypeStep();
             if (_testShot > 0 && ++_testShotPolls == _testShot) TakeScreenshot();
+            if (_testNextDiskAt > 0 && ++_testNextDiskPolls == _testNextDiskAt)
+                Interlocked.Exchange(ref _nextDiskAsked, 1);   // as the cog row does
             if (_testNewMediaAt > 0 && ++_testNewMediaPolls == _testNewMediaAt)
                 Interlocked.Exchange(ref _newBlankMedia, _testNewMediaTape ? 2 : 1);   // as the cog row does
         }
@@ -4262,6 +4273,10 @@ namespace Emutastic.Emulator
         private readonly int _testNewMediaAt = int.TryParse(_testNewMedia.Split(':')[0], out int nm) ? nm : 0;
         private readonly bool _testNewMediaTape = _testNewMedia.EndsWith(":tape", StringComparison.Ordinal);
         private int _testNewMediaPolls;
+
+        // Test hook: EMUTASTIC_TEST_NEXTDISK=POLL asks for the next disk at that input poll, as the cog's row does.
+        private readonly int _testNextDiskAt = int.TryParse(Environment.GetEnvironmentVariable("EMUTASTIC_TEST_NEXTDISK"), out int nd) ? nd : 0;
+        private int _testNextDiskPolls;
 
         // Test hook: EMUTASTIC_TEST_SHOT=POLL takes the session's own screenshot (as F12 does) at that input poll.
         private readonly int _testShot = int.TryParse(Environment.GetEnvironmentVariable("EMUTASTIC_TEST_SHOT"), out int shot) ? shot : 0;

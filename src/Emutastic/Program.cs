@@ -126,6 +126,11 @@ sealed class Program
             Environment.Exit(Emutastic.Services.C64BasicManualsSelfTest.Run());
             return;
         }
+        if (args.Length >= 1 && args[0] == "--selftest-c64-archives")
+        {
+            Environment.Exit(Emutastic.Services.C64ArchiveSelfTest.Run(args[1..].Where(x => x != "--portable").ToArray()));
+            return;
+        }
         if (args.Length >= 2 && args[0] == "--selftest-c64-harddrive")
         {
             Environment.Exit(Emutastic.Services.C64HardDriveSelfTest.Run(args[1]));

@@ -752,6 +752,7 @@ public partial class MainWindow : Window
         // session end — DB row + the in-memory Game object, so open views (detail card stat
         // pills, Recently Played) reflect the session without a library reload. Off-UI thread;
         // DB writes are thread-safe and the Game property setters are plain fields.
+        Services.GameHostLauncher.OnRomPathChanged = g => _db?.UpdateRomPath(g.Id, g.RomPath);
         Services.GameHostLauncher.OnPlayStats = (g, seconds) =>
         {
             try
