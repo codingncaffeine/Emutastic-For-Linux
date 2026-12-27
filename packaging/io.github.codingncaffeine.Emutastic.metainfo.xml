@@ -63,6 +63,13 @@
   </supports>
 
   <releases>
+    <release version="1.9.9" date="2026-12-27">
+      <description>
+        <p>The Tiger Game.com, run by our own core. Commodore 64 loads can be skipped from the in-game menu, games with
+           several disks are one library entry, and each game can use NTSC or PAL. Zipped Commodore 64 games that stopped
+           at the READY prompt now start.</p>
+      </description>
+    </release>
     <release version="1.9.8" date="2026-12-19">
       <description>
         <p>The Xbox 360: games run on Xenia for Emutastic, with DLC and title updates, Xenia's game patches and
