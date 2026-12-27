@@ -350,8 +350,7 @@ public partial class PreferencesWindow : Window
         if (!Version.TryParse(remoteTag.TrimStart('v', 'V').Trim(), out var remote)) return false;
         var local = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version;
         if (local == null) return false;
-        comparison = new Version(remote.Major, remote.Minor, remote.Build)
-            .CompareTo(new Version(local.Major, local.Minor, local.Build));
+        comparison = Services.UpdateService.FourParts(remote).CompareTo(Services.UpdateService.FourParts(local));
         return true;
     }
 

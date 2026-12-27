@@ -108,6 +108,11 @@ namespace Emutastic.Services
         /// <summary>A newer self-installable release found by <see cref="CheckAsync"/>.</summary>
         public sealed record AppUpdate(string Tag, ReleaseAsset Asset, InstallKind Kind);
 
+        // A hotfix may ship as a four-part tag (v1.8.7.2), so all four parts count; a missing part reads as 0, which
+        // makes v1.8.9 equal to an installed 1.8.9.0.
+        public static Version FourParts(Version v) =>
+            new(v.Major, v.Minor, Math.Max(v.Build, 0), Math.Max(v.Revision, 0));
+
         /// <summary>
         /// Startup app-update probe (port of upstream MainWindow's post-core-check call).
         /// Honors <c>UserPreferences.CheckForUpdates</c>; returns null unless a strictly newer
@@ -137,8 +142,7 @@ namespace Emutastic.Services
                 if (!Version.TryParse(tag.TrimStart('v', 'V').Trim(), out var remote)) return null;
                 var local = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version;
                 if (local == null) return null;
-                bool newer = new Version(remote.Major, remote.Minor, remote.Build)
-                        .CompareTo(new Version(local.Major, local.Minor, local.Build)) > 0;
+                bool newer = FourParts(remote).CompareTo(FourParts(local)) > 0;
                 UpdateLog.Write($"latest {tag} vs installed {local.Major}.{local.Minor}.{local.Build}: {(newer ? "newer" : "not newer")}");
                 if (!newer) return null;
 
