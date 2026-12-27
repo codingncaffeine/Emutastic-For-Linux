@@ -27,6 +27,7 @@ namespace Emutastic.Services
 
         // Pre-loaded at import start — avoids per-ROM DB queries for duplicate checking.
         private HashSet<string> _knownPaths = new(StringComparer.OrdinalIgnoreCase);
+        private HashSet<string> _knownC64Archives = new(StringComparer.OrdinalIgnoreCase);
 
         public ImportService(DatabaseService db, CoreManager coreManager,
             IConfigurationService? configService = null)
@@ -138,6 +139,7 @@ namespace Emutastic.Services
 
             // Pre-load known paths once per queue drain.
             _knownPaths = _db.GetAllRomPaths();
+            _knownC64Archives = C64Archive.InLibrary(_db.GetAllGames());
 
             // Drain loop: process available batches, then wait briefly for more.
             // The 200ms coalescing window lets rapid drag-and-drops merge into one drain.
@@ -1054,6 +1056,14 @@ namespace Emutastic.Services
             }
             if (triforce != null)
                 ImportLog($"[{fileName}] Triforce disc {(triforce.FromNameOnly ? "(by name)" : triforce.BootId)} → {(TriforceCatalog.IsKnown(triforce.Code) ? triforce.Kind.ToString() : "board code unknown to Dolphin: " + triforce.Code)}");
+
+            // An entry made before C64 archives were unpacked has the archive's own hash, so the check for
+            // duplicates by hash would miss it. Launching that entry switches it to the unpacked file.
+            if (console == "C64" && _knownC64Archives.Contains(sourcePath))
+            {
+                ImportLog($"[{fileName}] SKIPPED — archive already in DB");
+                return;
+            }
 
             // ── Copy to library folder if configured ──
             // The user's CopyToLibrary setting decides whether a game is copied, in portable mode too (the
