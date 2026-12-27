@@ -7,9 +7,10 @@
 A native **Linux** port of [Emutastic](https://github.com/codingncaffeine/Emutastic) — a multi-system
 emulator frontend built on **.NET 10 + Avalonia** (the original is Windows/WPF/.NET 8). Games are organized by console in a clean library interface. Emulation
 is handled by [libretro](https://www.libretro.com/) cores loaded at runtime, downloaded in-app. Most come from
-libretro's build servers; three are our own projects: [Midway Verdant](https://github.com/codingncaffeine/Midway-Verdant)
+libretro's build servers; four are our own projects: [Midway Verdant](https://github.com/codingncaffeine/Midway-Verdant)
 (the original Xbox, also shipped inside the app), [Xenia for Emutastic](https://github.com/codingncaffeine/xenia)
-(the Xbox 360) and [Kernal64](https://github.com/codingncaffeine/Kernal64) (the Commodore 64).
+(the Xbox 360), [Kernal64](https://github.com/codingncaffeine/Kernal64) (the Commodore 64) and
+[Tigerbyte](https://github.com/codingncaffeine/Tigerbyte) (the Tiger Game.com).
 
 The goal is a **1:1 clone**: aesthetically and functionally identical to the Windows app, with only the
 platform plumbing swapped underneath (WPF → Avalonia, Direct3D/Vulkan → OpenGL/Vulkan, WASAPI → SDL3,
@@ -88,12 +89,13 @@ The published `.deb` bundles the .NET 10 runtime (self-contained), so no separat
 | 3DO | 3DO | opera | `panafz10.bin` |
 | Philips CD-i | CDi | same_cdi | No |
 | Commodore 64 | C64 | kernal64 | BASIC, KERNAL + character ROMs |
+| Tiger Game.com | GameCom | tigerbyte | `internal.bin`, `external.bin` |
 
 </details>
 
 Cores are downloaded from the **Linux** libretro build servers (`buildbot.libretro.com/nightly/linux/x86_64`)
-on demand — same core lineup as upstream, as `.so` instead of `.dll`. Midway Verdant, Xenia for Emutastic and
-Kernal64 come from their own GitHub releases, and update from **Preferences → Cores** the same way.
+on demand — same core lineup as upstream, as `.so` instead of `.dll`. Midway Verdant, Xenia for Emutastic,
+Kernal64 and Tigerbyte come from their own GitHub releases, and update from **Preferences → Cores** the same way.
 
 ---
 
@@ -326,10 +328,11 @@ PCSX2 (LRPS2), Flycast, FBNeo, MAME 2003-Plus, and more) — see the upstream
 [Emutastic credits](https://github.com/codingncaffeine/Emutastic#credits) for the full per-core author
 list. Please support those projects directly.
 
-Three cores are our own projects: [Midway Verdant](https://github.com/codingncaffeine/Midway-Verdant) (original
+Four cores are our own projects: [Midway Verdant](https://github.com/codingncaffeine/Midway-Verdant) (original
 Xbox, a clean-room low-level emulator), [Xenia for Emutastic](https://github.com/codingncaffeine/xenia) (Xbox 360,
-built on [Xenia Canary](https://github.com/xenia-canary/xenia-canary), BSD 3-Clause, and kept in step with it)
-and [Kernal64](https://github.com/codingncaffeine/Kernal64) (Commodore 64). The Xbox 360 game data downloads
+built on [Xenia Canary](https://github.com/xenia-canary/xenia-canary), BSD 3-Clause, and kept in step with it),
+[Kernal64](https://github.com/codingncaffeine/Kernal64) (Commodore 64) and
+[Tigerbyte](https://github.com/codingncaffeine/Tigerbyte) (Tiger Game.com). The Xbox 360 game data downloads
 Xenia Canary's [compatibility list](https://github.com/xenia-canary/game-compatibility) and
 [game patches](https://github.com/xenia-canary/game-patches) from their repositories.
 
