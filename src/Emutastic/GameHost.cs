@@ -47,7 +47,7 @@ namespace Emutastic
             string? rom  = args.Length > 2 ? args[2] : null;
             string console = "", resultsPath = "";
             string saveDir = "", gameTitle = "", romHash = "", loadStatePath = "", patchPath = "", turboSpec = "", winSize = "";
-            string hdPackPath = ""; bool hdPackOn = true;
+            string c64Video = "", hdPackPath = ""; bool hdPackOn = true;
             int gameId = -1;
             bool fullscreen = false, parentStdin = false;
             int prewarmSeconds = 0;   // >0 = shader pre-warm pass: run the attract/boot loop, then auto-quit
@@ -70,6 +70,8 @@ namespace Emutastic
                     // Mesen-console mods are read from the shared filesystem instead).
                     case "--hd-pack":      if (i + 1 < args.Length) hdPackPath = args[++i]; break;
                     case "--hd-pack-on":   if (i + 1 < args.Length) hdPackOn = args[++i] != "0"; break;
+                    // This Commodore 64 game's NTSC or PAL choice ("ntsc" or "pal").
+                    case "--c64-video":    if (i + 1 < args.Length) c64Video = args[++i]; break;
                     // Per-game turbo sets ("p0csv;p1csv;p2csv;p3csv") — this process reads no config.
                     case "--turbo":        if (i + 1 < args.Length) turboSpec = args[++i]; break;
                     // Per-game remembered window size ("WxH"), saved at the last session's end.
@@ -155,7 +157,7 @@ namespace Emutastic
                 HdPackPath = hdPackPath,
                 HdPackEnabled = hdPackOn,
             };
-            var session = new EmulatorSession(core, rom, console, hostGame)
+            var session = new EmulatorSession(core, rom, console, hostGame, c64Video)
             {
                 SaveStateDir  = saveDir,
                 SaveGameTitle = gameTitle,

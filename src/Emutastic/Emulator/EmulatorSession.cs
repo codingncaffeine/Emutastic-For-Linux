@@ -537,7 +537,7 @@ namespace Emutastic.Emulator
         // game is optional (upstream threads it through the console-handler factory the
         // same way): PS1 needs the title to pick digital vs DualShock per game. Callers
         // without library context (direct CLI launches) omit it and get console defaults.
-        public EmulatorSession(string corePath, string romPath, string console = "", Models.Game? game = null)
+        public EmulatorSession(string corePath, string romPath, string console = "", Models.Game? game = null, string c64Video = "")
         {
             _corePath = corePath;
             _romPath = romPath;
@@ -556,6 +556,8 @@ namespace Emutastic.Emulator
             // Per-game launch overrides (e.g. PS2 region BIOS) resolved from this ROM —
             // applied last so they win over both curated defaults and persisted values.
             _handler.ApplyPerGameCoreOptions(_romPath, _coreOptions);
+            // This game's NTSC or PAL choice wins over the option shared by every C64 game.
+            Services.C64VideoStandard.Apply(console, c64Video, _coreOptions);
             // Games with installed enhancement packs: force the pack options,
             // after user values — a globally saved core option must not override
             // the per-game state. Mesen consoles answer from the mod library on

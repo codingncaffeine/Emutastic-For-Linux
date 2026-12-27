@@ -2064,6 +2064,16 @@ public partial class MainWindow : Window
                 string? done = await new HardDriveWindow(game, corePath).ShowDialog<string?>(this);
                 if (done != null) _vm!.SetStatus(done, autoClear: true);
             })));
+            string current = Services.C64VideoStandard.Get(game.Id);
+            var video = new MenuItem { Header = "📺  Video Standard" };
+            foreach (var (value, label) in Services.C64VideoStandard.Choices)
+                video.Items.Add(MenuAction((current == value ? "✓ " : "    ") + label, () =>
+                {
+                    Services.C64VideoStandard.Set(game.Id, value);
+                    App.Configuration!.ScheduleSave();
+                    _vm!.SetStatus($"{game.Title}: {label}, from the next launch", autoClear: true);
+                }));
+            items.Add(video);
         }
 
         // Xbox 360: DLC and title updates (also by dropping them onto the game).

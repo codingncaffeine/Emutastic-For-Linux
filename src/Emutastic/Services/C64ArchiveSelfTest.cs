@@ -64,6 +64,13 @@ namespace Emutastic.Services
                 Check(Bundle("G (Disk 1 of 2)(Side A).d64", "G (Disk 2 of 2)(Side A).d64").Length == 1, "loose files: Disk 1 of 2 (Side A)");
                 Check(Bundle("G (Side 2).nib", "G (Side 3).nib").Length == 0, "side 1 missing: not one game");
                 Check(Bundle("G (Side 1).nib", "H (Side 2).nib").Length == 0, "different games stay apart");
+                var options = new System.Collections.Generic.Dictionary<string, string> { [C64VideoStandard.OptionKey] = "auto" };
+                C64VideoStandard.Apply("C64", "", options);
+                Check(options[C64VideoStandard.OptionKey] == "auto", "video standard automatic: the shared option stays");
+                C64VideoStandard.Apply("C64", "nonsense", options);
+                Check(options[C64VideoStandard.OptionKey] == "auto", "video standard unknown: the shared option stays");
+                C64VideoStandard.Apply("C64", "ntsc", options);
+                Check(options[C64VideoStandard.OptionKey] == "ntsc", "video standard NTSC wins over the shared option");
                 Check(Bundle("Game (Disc 1).cue", "Game (Disc 2).cue").Length == 1, "CDs are still bundled");
 
                 foreach (string real in realArchives)
